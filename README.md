@@ -1,0 +1,65 @@
+# Terrasse Card
+
+Dashboard-Karte für Home Assistant, gebaut für eine **Reolink TrackMix** (Weitwinkel + Tele), funktioniert aber mit jeder Reolink-Kamera der offiziellen Reolink-Integration.
+
+- **Livebild** mit Umschalter Weitwinkel/Tele, Vollbild (auch auf dem iPhone)
+- **Steuerkreuz** (gedrückt halten = schwenken), Positionen, **Zoom-Regler** für das Tele-Objektiv
+- **Kamerafahrt** per Skript starten/stoppen
+- **24-h-Zeitleiste** der Aufnahmen, farbig nach Art (Tier, Person, Bewegung), Tage bis eine Woche zurück
+- **Aufnahmen-Galerie** mit Vorschaubildern, Filter und Umschalter **HD/Schnell** (High/Low res)
+- Wiedergabe direkt im großen Bild, mit „Zurück zu Live“ und Blättern
+
+Die Aufnahmen kommen aus der Reolink-Medienquelle von Home Assistant (SD-Karte der Kamera). Es wird nichts zusätzlich gespeichert.
+
+## Installation
+
+1. Home Assistant → **Einstellungen → Marketplace** → **Aus Link hinzufügen** → `https://github.com/Sandman951/terrasse-card` (Kategorie: Dashboard).
+2. **Terrasse Card** installieren. Die Ressource wird automatisch eingetragen.
+3. Browser-Cache leeren bzw. in der App den Frontend-Cache zurücksetzen.
+
+## Konfiguration
+
+Am besten in einer **Panel-Ansicht** (eine Karte über die ganze Breite):
+
+```yaml
+type: custom:terrasse-card
+title: Terrasse
+subtitle: Reolink TrackMix
+camera_wide: camera.terrasse_standardauflosung_objektiv_0   # Pflicht
+camera_tele: camera.terrasse_standardauflosung_objektiv_1   # optional
+preset_select: select.terrasse_ptz_voreinstellung
+presets:
+  - { label: Grundstellung, option: Grundstellung, lens: 0 }
+  - { label: Garten, option: Garten }
+  - { label: Futterhaus, option: Zoom Futterhaus, lens: 1 }   # lens: schaltet das Livebild mit
+home_option: Grundstellung            # Haus-Taste im Steuerkreuz
+ptz_prefix: button.terrasse_ptz_      # + links / rechts / aufwarts / abwarts
+ptz_stop: button.terrasse_ptz_stopp
+ptz_speed: 20
+zoom_entity: number.terrasse_zoom
+drive_toggle: script.kamerafahrt_umschalten   # Taste „Kamerafahrt starten/stoppen“
+drive_script: script.kamerafahrt              # läuft gerade?
+record_switch: switch.terrasse_aufzeichnen    # Anzeige „Aufzeichnung an/aus“
+back_path: /dashboard-home                    # Zurück-Taste (sonst Browser-Zurück)
+night_start: 22                               # dunkel hinterlegtes Nachtfenster
+night_end: 5
+days: 7
+```
+
+Alles außer `camera_wide` ist optional; nicht konfigurierte Teile werden ausgeblendet.
+`reolink_entry` (Config-Entry-ID) wird automatisch aus der Medienquelle ermittelt und muss nur in Sonderfällen angegeben werden.
+
+## Hinweise
+
+- Clips werden von Home Assistant als HLS-Stream ausgeliefert. Safari/iOS spielt das direkt ab; in anderen Browsern lädt die Karte bei Bedarf `hls.js` von jsDelivr nach.
+- Auf dem iPhone kann nur ein Video ins System-Vollbild. Liefert das Livebild kein Video, füllt die Karte stattdessen den Bildschirm.
+
+## Versionen
+
+- **1.4.0** – Für den Marketplace: alle Entitäten aus der Konfiguration, Reolink-Quelle wird automatisch erkannt, nicht konfigurierte Teile werden ausgeblendet.
+- **1.3.2** – iPhone: Livebild läuft nach dem Verlassen des Vollbilds weiter.
+- **1.3.1** – Kamerafahrt-Taste springt nach Ende der Fahrt zurück.
+- **1.3.0** – Zoom-Regler für das Tele-Objektiv.
+- **1.2.0** – Vollbild-Taste.
+- **1.1.0** – Positionen können das Objektiv mitschalten.
+- **1.0.0** – Erste Version.
