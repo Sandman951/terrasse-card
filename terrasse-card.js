@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.7.1';
+const TC_VERSION = '1.7.2';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -517,32 +517,45 @@ class TerrasseCard extends HTMLElement {
       play.hdError = msg;
       this._renderBar();
     };
+    let url, mime;
     try {
-      if (!play.hdUrl) {
+      if (!play.hdClip) {
         const hdClip = await this._findHdClip(play);
         if (!hdClip) { fail('keine HD-Aufnahme zu diesem Clip'); return; }
-        const r = await this._hass.callWS({ type: 'media_source/resolve_media', media_content_id: hdClip.id, expires: 7200 });
-        play.hdUrl = this._hass.hassUrl(r.url);
-        play.hdMime = r.mime_type || '';
+        play.hdClip = hdClip;
         play.hdOffset = play.clip.sec - hdClip.sec;   // Startzeiten können um 1–2 s abweichen
       }
+      // Adresse jedes Mal frisch holen: eine HLS-Sitzung von HA endet, sobald
+      // ihr Player freigegeben wurde, und lässt sich nicht erneut öffnen
+      ({ url, mime } = await this._resolve(play.hdClip.id));
     } catch (e) { fail((e && e.message) || 'HD nicht verfügbar'); return; }
     if (this._play !== play) return;
-    this._swapIn(play, play.hdUrl, play.hdMime, play.hdOffset || 0, 'on', () => fail('HD-Wiedergabe in diesem Browser nicht möglich'));
+    this._swapIn(play, url, mime, play.hdOffset || 0, 'on', () => fail('HD-Wiedergabe in diesem Browser nicht möglich'));
   }
 
   // Zurück auf „Schnell“: läuft gleich wieder an, ebenfalls an derselben Stelle
-  _downgradeSd() {
+  async _downgradeSd() {
     const play = this._play;
     if (!play || play.hd !== 'on') return;
     play.hd = 'back';
     this._renderBar();
-    this._swapIn(play, play.url, play.mime, -(play.hdOffset || 0), null, () => {
+    const fail = () => {
       if (this._play !== play) return;
       this._dropHdVideo();
       play.hd = 'on';
+      play.sdError = true;
       this._renderBar();
-    });
+    };
+    let url, mime;
+    try { ({ url, mime } = await this._resolve(play.clip.id)); } catch (e) { fail(); return; }
+    if (this._play !== play) return;
+    play.sdError = false;
+    this._swapIn(play, url, mime, -(play.hdOffset || 0), null, fail);
+  }
+
+  async _resolve(id) {
+    const r = await this._hass.callWS({ type: 'media_source/resolve_media', media_content_id: id, expires: 7200 });
+    return { url: this._hass.hassUrl(r.url), mime: r.mime_type || '' };
   }
 
   // Lädt url in einem zweiten Player hinter dem sichtbaren und übernimmt,
@@ -1066,7 +1079,7 @@ class TerrasseCard extends HTMLElement {
         <button type="button" class="pill live" data-act="live" aria-label="Zurück zu Live">${TC_I.live}<span class="lfull">Zurück zu Live</span><span class="lshort">Live</span></button>
         <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
           <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
-          <span class="muted">${p.clip.dur} · ${p.hd === 'on' || p.hd === 'back' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${finished ? ' · Ende' : ''}</span></span>
+          <span class="muted">${p.clip.dur} · ${p.hd === 'on' || p.hd === 'back' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${p.hd === 'on' && p.sdError ? ' · Schnell gerade nicht verfügbar' : ''}${finished ? ' · Ende' : ''}</span></span>
         ${p.url ? (p.hd === 'on' || p.hd === 'back'
           ? `<button type="button" class="pill hdbtn on" data-act="sd" ${p.hd === 'back' ? 'disabled' : ''} aria-label="Zurück zu Schnell">${p.hd === 'back' ? '<span class="spin sm"></span>' : ''}<span class="lfull">Zurück zu Schnell</span><span class="lshort">SD</span></button>`
           : `<button type="button" class="pill hdbtn" data-act="hd" ${p.hd === 'loading' ? 'disabled' : ''} aria-label="Diesen Clip in HD ansehen">${p.hd === 'loading' ? '<span class="spin sm"></span><span class="lfull">HD lädt</span><span class="lshort">HD</span>' : p.hd === 'error' ? '<span class="lfull">HD nochmal</span><span class="lshort">HD ↻</span>' : '<span class="lfull">In HD ansehen</span><span class="lshort">HD</span>'}</button>`) : ''}
