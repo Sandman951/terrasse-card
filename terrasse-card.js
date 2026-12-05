@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.6.3';
+const TC_VERSION = '1.7.0';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -57,7 +57,6 @@ class TerrasseCard extends HTMLElement {
     this.attachShadow({ mode: 'open' });
     this._built = false;
     this._lens = tcStore('lens') === '1' ? 1 : 0;
-    this._hd = tcStore('hd') !== '0';
     this._liveHd = tcStore('livehd') === '1';   // Livebild: Standard Schnell (Substream)
     this._autoNext = tcStore('autonext') !== '0'; // Aufnahmen am Stück: Standard an
     this._dayIdx = 0;
@@ -180,9 +179,10 @@ class TerrasseCard extends HTMLElement {
     return this._srcPromise;
   }
 
-  _key() {
+  // Liste/Zeitleiste/Galerie immer aus dem Unterstream (schnell); 'main' nur für HD auf Wunsch
+  _key(stream) {
     const day = this._days()[this._dayIdx];
-    return `${this._lens}|${this._hd ? 'main' : 'sub'}|${day.y}|${day.m}|${day.d}`;
+    return `${this._lens}|${stream || 'sub'}|${day.y}|${day.m}|${day.d}`;
   }
 
   _parse(item) {
@@ -216,16 +216,9 @@ class TerrasseCard extends HTMLElement {
     if (this._loadingKey === key) return;
     this._loadingKey = key;
     if (!silent) this._renderData();
-    const [lens, stream, y, m, d] = key.split('|');
     let entry;
     try {
-      const src = (await this._resolveSources())[lens];
-      if (!src) throw new Error('Keine Reolink-Aufnahmen für diese Kamera gefunden');
-      const id = `media-source://reolink/DAY|${src.entry}|${src.ch}|${stream}|${y}|${m}|${d}`;
-      const res = await this._hass.callWS({ type: 'media_source/browse_media', media_content_id: id });
-      const clips = (res.children || []).filter((c) => c.can_play).map((c) => this._parse(c)).filter(Boolean);
-      clips.sort((a, b) => b.sec - a.sec);
-      entry = { at: Date.now(), clips };
+      entry = { at: Date.now(), clips: await this._fetchClips(key) };
     } catch (e) {
       const msg = (e && (e.message || e.code)) || '';
       // Kein Ordner für diesen Tag = keine Aufnahmen
@@ -236,6 +229,28 @@ class TerrasseCard extends HTMLElement {
     this._cache[key] = entry;
     if (this._loadingKey === key) this._loadingKey = null;
     if (key === this._key()) { this._renderData(); this._signThumbs(entry.clips); }
+  }
+
+  async _fetchClips(key) {
+    const [lens, stream, y, m, d] = key.split('|');
+    const src = (await this._resolveSources())[lens];
+    if (!src) throw new Error('Keine Reolink-Aufnahmen für diese Kamera gefunden');
+    const id = `media-source://reolink/DAY|${src.entry}|${src.ch}|${stream}|${y}|${m}|${d}`;
+    const res = await this._hass.callWS({ type: 'media_source/browse_media', media_content_id: id });
+    const clips = (res.children || []).filter((c) => c.can_play).map((c) => this._parse(c)).filter(Boolean);
+    clips.sort((a, b) => b.sec - a.sec);
+    return clips;
+  }
+
+  // Passende HD-Aufnahme (Hauptstream) zum Clip: gleicher Tag, gleiches Objektiv,
+  // Startzeit auf wenige Sekunden gleich
+  async _findHdClip(play) {
+    const key = play.key.replace('|sub|', '|main|');
+    let clips = this._cache[key] && !this._cache[key].error && Date.now() - this._cache[key].at < 60000 ? this._cache[key].clips : null;
+    if (!clips) { clips = await this._fetchClips(key); this._cache[key] = { at: Date.now(), clips }; }
+    let best = null;
+    clips.forEach((c) => { const d = Math.abs(c.sec - play.clip.sec); if (d <= 5 && (!best || d < best.d)) best = { c, d }; });
+    return best ? best.c : null;
   }
 
   async _signThumbs(clips) {
@@ -450,6 +465,11 @@ class TerrasseCard extends HTMLElement {
   }
 
   // ---------- Wiedergabe ----------
+  //
+  // Clips spielen immer zuerst aus dem Unterstream („Schnell“): der startet in
+  // wenigen Sekunden. HD gibt es auf Wunsch pro Clip: Der HD-Clip lädt in einem
+  // zweiten, unsichtbaren Player, während „Schnell“ weiterläuft, und übernimmt
+  // dann an derselben Stelle. Keine festen Fristen, keine automatischen Neustarts.
 
   // reuse: das vorhandene <video> weiterverwenden (Am-Stück-Wiedergabe). So bleibt
   // ein natives Vollbild erhalten, und der alte Clip wird durch das neue src beendet.
@@ -457,11 +477,11 @@ class TerrasseCard extends HTMLElement {
     if (!clip) return;
     if (this._fs) this._setPseudoFs(false);
     const ph = this.shadowRoot.querySelector('.playhost');
-    const video = reuse && this._play && ph ? ph.querySelector('video') : null;
-    this._clearWatchdog();
+    const video = reuse && this._play && ph ? ph.querySelector('video.cur') : null;
+    if (video) this._dropHdVideo();
     this._sel = clip.id;
-    // Objektiv und Qualität gehören zum Clip, nicht zur aktuellen Auswahl
-    const meta = { clip, lens: this._lens, hd: this._hd };
+    // Objektiv, Tag und Qualität gehören zum Clip, nicht zur aktuellen Auswahl
+    const meta = { clip, lens: this._lens, key: this._key(), hd: null };
     this._play = Object.assign({ loading: true }, meta);
     if (this._live && this._live.parentNode) this._live.parentNode.removeChild(this._live);
     if (video) this._renderBar(); else this._renderPlayer();
@@ -478,59 +498,84 @@ class TerrasseCard extends HTMLElement {
     if (video && video.isConnected && this._play.url) {
       this._renderBar();
       this._attachVideo(video, this._play.url, this._play.mime);
-      this._armWatchdog(video);
     } else {
       this._renderPlayer();
     }
   }
 
-  // Hängt ein Clip, bevor er startet, einmal frisch neu laden. Maßgeblich ist,
-  // ob noch Daten kommen: Jedes Lade-Ereignis setzt die Frist zurück, nur echter
-  // Stillstand (STALL_MS ohne jedes Ereignis) löst den Neustart aus. HD-Clips
-  // brauchen auf dem iPhone zum Anlaufen deutlich länger als 8 s.
-  _armWatchdog(video) {
-    const STALL_MS = 20000;
-    this._clearWatchdog();
+  // HD für den laufenden Clip: Hauptstream-Clip suchen, unsichtbar laden,
+  // bei genug Daten an der aktuellen Stelle übernehmen.
+  async _upgradeHd() {
     const play = this._play;
-    if (!play || !play.url) return;
-    const fire = () => {
-      this._watchdog = null;
-      if (this._play !== play || play.started || !video.isConnected) return;
-      if (video.readyState >= 2) return;   // geladen, wartet nur (z. B. auf Antippen)
-      if (!play.retried) {
-        play.retried = true;
-        this._renderPlayer();   // gibt den alten Player frei, neues <video>, gleicher Clip
-      } else {
-        this._play = Object.assign({}, play, { url: null, error: 'Die Aufnahme lädt nicht weiter. Bitte gleich nochmal antippen.' });
-        this._renderPlayer();
-      }
+    if (!play || !play.url || play.hd) return;
+    play.hd = 'loading';
+    this._renderBar();
+    const fail = (msg) => {
+      if (this._play !== play) return;
+      this._dropHdVideo();
+      play.hd = 'error';
+      play.hdError = msg;
+      this._renderBar();
     };
-    const arm = () => {
-      if (play.started || this._play !== play) return;
-      clearTimeout(this._watchdog);
-      this._watchdog = setTimeout(fire, STALL_MS);
+    let url, mime;
+    try {
+      const hdClip = await this._findHdClip(play);
+      if (!hdClip) { fail('keine HD-Aufnahme zu diesem Clip'); return; }
+      const r = await this._hass.callWS({ type: 'media_source/resolve_media', media_content_id: hdClip.id, expires: 7200 });
+      url = this._hass.hassUrl(r.url); mime = r.mime_type || '';
+    } catch (e) { fail((e && e.message) || 'HD nicht verfügbar'); return; }
+    if (this._play !== play) return;
+    const box = this.shadowRoot.querySelector('.playhost .vbox');
+    const sd = box && box.querySelector('video.cur');
+    if (!box || !sd) return;
+    const hd = document.createElement('video');
+    hd.className = 'hdload';
+    hd.muted = true; hd.playsInline = true; hd.preload = 'auto';
+    hd.setAttribute('playsinline', ''); hd.setAttribute('muted', '');
+    box.appendChild(hd);
+    let swapped = false;
+    const swap = () => {
+      if (swapped || this._play !== play || !hd.isConnected) return;
+      swapped = true;
+      // an derselben Stelle weiter; war „Schnell“ schon am Ende, HD von vorn
+      const t = sd.ended ? 0 : sd.currentTime;
+      const go = () => {
+        if (this._play !== play || !hd.isConnected) return;
+        hd.controls = true;
+        hd.className = 'cur';
+        this._wireVideo(hd);
+        sd.className = 'old';
+        try { sd.pause(); } catch (e) { /* egal */ }
+        this._releaseOne(sd);
+        sd.remove();
+        play.hd = 'on';
+        this._renderBar();
+        const p = hd.play(); if (p && p.catch) p.catch(() => {});
+      };
+      if (t > 0.5 && isFinite(hd.duration) && t < hd.duration) {
+        hd.addEventListener('seeked', go, { once: true });
+        try { hd.currentTime = t; } catch (e) { go(); }
+      } else { go(); }
     };
-    const started = () => {
-      if (play.started) return;
-      play.started = true;
-      this._clearWatchdog();
-      if (play.retried && this._play === play) this._renderBar();
-    };
-    video.addEventListener('playing', started);
-    ['loadstart', 'progress', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate'].forEach((t) => video.addEventListener(t, arm));
-    arm();
+    // Der HD-Player liegt hinter dem sichtbaren und spielt stumm mit: iOS puffert
+    // nur Videos, die abgespielt werden und nicht ausgeblendet sind.
+    hd.addEventListener('playing', swap);
+    hd.addEventListener('error', () => fail('HD-Wiedergabe in diesem Browser nicht möglich'));
+    this._attachVideo(hd, url, mime);
   }
 
-  _clearWatchdog() {
-    if (this._watchdog) { clearTimeout(this._watchdog); this._watchdog = null; }
+  _dropHdVideo() {
+    const ph = this.shadowRoot.querySelector('.playhost');
+    if (!ph) return;
+    ph.querySelectorAll('video.hdload').forEach((v) => { this._releaseOne(v); v.remove(); });
   }
 
   // Nächstneuere Aufnahme; am Tagesende weiter mit der ältesten des nächsten Tages
   // (die Nacht liegt auf zwei Tagen). Nach der neuesten Aufnahme: Ende.
   async _playNext() {
     if (!this._play) return;
-    // Objektiv/Qualität während der Wiedergabe gewechselt: Liste passt nicht mehr -> Ende
-    if (this._play.lens !== this._lens || this._play.hd !== this._hd) { this._renderBar(true); return; }
+    // Objektiv während der Wiedergabe gewechselt: Liste passt nicht mehr -> Ende
+    if (this._play.lens !== this._lens) { this._renderBar(true); return; }
     const n = this._neighbour(-1);
     if (n) { this._playClip(n, true); return; }
     const playing = this._play.clip;
@@ -557,8 +602,7 @@ class TerrasseCard extends HTMLElement {
   }
 
   _stopPlay() {
-    this._clearWatchdog();
-    this._destroyHls();
+    this._releaseVideo();
     this._play = null;
     this._sel = null;
     this._renderPlayer();
@@ -567,24 +611,22 @@ class TerrasseCard extends HTMLElement {
     this._mountLive();
   }
 
-  _destroyHls() {
-    if (this._hls) { try { this._hls.destroy(); } catch (e) { /* egal */ } this._hls = null; }
+  _releaseOne(v) {
+    if (v._hls) { try { v._hls.destroy(); } catch (e) { /* egal */ } v._hls = null; }
+    try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* egal */ }
   }
 
   // Alten Player wirklich beenden: Safari lädt sonst im Hintergrund weiter und
   // belegt Wiedergabeplätze der Kamera (ab dem 3. Clip nur noch Ladekringel).
   _releaseVideo() {
-    this._destroyHls();
     const r = this.shadowRoot;
     const ph = r && r.querySelector('.playhost');
     if (!ph) return;
-    ph.querySelectorAll('video').forEach((v) => {
-      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* egal */ }
-    });
+    ph.querySelectorAll('video').forEach((v) => this._releaseOne(v));
   }
 
   async _attachVideo(video, url, mime) {
-    this._destroyHls();
+    if (video._hls) { try { video._hls.destroy(); } catch (e) { /* egal */ } video._hls = null; }
     const isHls = /mpegurl/i.test(mime) || /\.m3u8(\?|$)/.test(url);
     if (!isHls || video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
@@ -599,9 +641,9 @@ class TerrasseCard extends HTMLElement {
           });
         }
         if (window.Hls && window.Hls.isSupported()) {
-          this._hls = new window.Hls();
-          this._hls.loadSource(url);
-          this._hls.attachMedia(video);
+          video._hls = new window.Hls();
+          video._hls.loadSource(url);
+          video._hls.attachMedia(video);
         } else {
           video.src = url;
         }
@@ -611,6 +653,21 @@ class TerrasseCard extends HTMLElement {
     }
     const p = video.play();
     if (p && p.catch) p.catch(() => { /* Autoplay blockiert: Nutzer tippt auf Play */ });
+  }
+
+  // Ereignisse des sichtbaren Players
+  _wireVideo(v) {
+    v.addEventListener('error', () => {
+      if (this._play && this._play.url && v.classList.contains('cur')) {
+        this._play = Object.assign({}, this._play, { error: 'Wiedergabe in diesem Browser nicht möglich', url: null });
+        this._renderPlayer();
+      }
+    });
+    v.addEventListener('ended', () => {
+      if (!v.classList.contains('cur') || !this._play) return;
+      if (this._play.hd === 'loading') return;   // HD kommt gleich und spielt dann von vorn
+      if (this._autoNext) this._playNext();
+    });
   }
 
   _neighbour(step) {
@@ -688,10 +745,6 @@ class TerrasseCard extends HTMLElement {
           <div class="phead">
             <div class="ghead">
               <span class="ptitle">Aufnahmen</span>
-              <div class="seg small qseg">
-                <button type="button" data-hd="1" aria-label="Aufnahmen in High res abspielen">HD</button>
-                <button type="button" data-hd="0" aria-label="Aufnahmen in Low res abspielen">Schnell</button>
-              </div>
               <span class="qhint"></span>
             </div>
             <div class="filters"></div>
@@ -753,6 +806,11 @@ class TerrasseCard extends HTMLElement {
       this._toggleFullscreen();
     } else if (d.act === 'livehd') {
       this._toggleLiveHd();
+    } else if (d.act === 'hd') {
+      if (this._play && this._play.hd === 'error') this._play.hd = null;
+      this._upgradeHd();
+    } else if (d.act === 'replay') {
+      if (this._play) this._playClip(this._play.clip);
     } else if (d.act === 'autonext') {
       this._autoNext = !this._autoNext;
       tcStore('autonext', this._autoNext ? '1' : '0');
@@ -768,14 +826,6 @@ class TerrasseCard extends HTMLElement {
       this._loadDay();
     } else if (d.lens !== undefined) {
       this._setLens(Number(d.lens));
-    } else if (d.hd !== undefined) {
-      const hd = d.hd === '1';
-      if (hd !== this._hd) {
-        this._hd = hd;
-        tcStore('hd', hd ? '1' : '0');
-        this._renderLensQuality();
-        this._loadDay();
-      }
     } else if (d.preset !== undefined) {
       this._preset(d.preset);
     } else if (d.day !== undefined) {
@@ -837,9 +887,8 @@ class TerrasseCard extends HTMLElement {
   _renderLensQuality() {
     const r = this.shadowRoot;
     r.querySelectorAll('[data-lens]').forEach((b) => b.classList.toggle('on', Number(b.dataset.lens) === this._lens));
-    r.querySelectorAll('[data-hd]').forEach((b) => b.classList.toggle('on', (b.dataset.hd === '1') === this._hd));
     this._renderZoom();
-    r.querySelector('.qhint').textContent = `${this._hd ? 'High res' : 'Low res'} · ${this._lens ? 'Tele' : 'Weitwinkel'}`;
+    r.querySelector('.qhint').textContent = this._lens ? 'Tele' : 'Weitwinkel';
   }
 
   _renderZoomLabel(v) {
@@ -966,22 +1015,16 @@ class TerrasseCard extends HTMLElement {
     r.querySelector('.livepanel').classList.add('playing');
     const p = this._play;
     let body;
-    if (p.error) body = `<div class="liveph">Aufnahme konnte nicht geladen werden.<small>${tcEsc(p.error)}</small></div>`;
+    if (p.error) body = `<div class="liveph">Aufnahme konnte nicht geladen werden.<small>${tcEsc(p.error)}</small>
+      <button type="button" class="pill" data-act="replay">${TC_I.refresh}Nochmal versuchen</button></div>`;
     else if (p.loading || !p.url) body = '<div class="liveph"><span class="spin"></span>Aufnahme wird geladen …</div>';
-    else body = '<video controls playsinline autoplay muted preload="auto"></video>';
+    else body = '<video class="cur" controls playsinline autoplay muted preload="auto"></video>';
     ph.innerHTML = `<div class="vbox">${body}</div><div class="pbar"></div>`;
     this._renderBar();
     const v = ph.querySelector('video');
     if (v) {
-      v.addEventListener('error', () => {
-        if (this._play && this._play.url) {
-          this._play = Object.assign({}, this._play, { error: 'Wiedergabe in diesem Browser nicht möglich', url: null });
-          this._renderPlayer();
-        }
-      });
-      v.addEventListener('ended', () => { if (this._autoNext && this._play) this._playNext(); });
+      this._wireVideo(v);
       this._attachVideo(v, p.url, p.mime);
-      this._armWatchdog(v);
     }
   }
 
@@ -997,7 +1040,9 @@ class TerrasseCard extends HTMLElement {
         <button type="button" class="pill live" data-act="live" aria-label="Zurück zu Live">${TC_I.live}<span class="lfull">Zurück zu Live</span><span class="lshort">Live</span></button>
         <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
           <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
-          <span class="muted">${p.clip.dur} · ${p.hd ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.retried && !p.started && !p.error ? ' · erneuter Versuch …' : ''}${finished ? ' · Ende' : ''}</span></span>
+          <span class="muted">${p.clip.dur} · ${p.hd === 'on' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${finished ? ' · Ende' : ''}</span></span>
+        ${p.url && p.hd !== 'on' ? `<button type="button" class="pill hdbtn" data-act="hd" ${p.hd === 'loading' ? 'disabled' : ''}
+          aria-label="Diesen Clip in HD ansehen">${p.hd === 'loading' ? '<span class="spin sm"></span>HD lädt' : p.hd === 'error' ? 'HD nochmal' : 'In HD ansehen'}</button>` : ''}
         <button type="button" class="pill auto ${this._autoNext ? 'on' : ''}" data-act="autonext" aria-pressed="${this._autoNext}"
           aria-label="Aufnahmen am Stück abspielen">${TC_I.play}Am Stück</button>
         <span class="pnav">
@@ -1057,7 +1102,13 @@ class TerrasseCard extends HTMLElement {
       .livepanel.playing .stage { aspect-ratio:auto; }
       .livepanel.playing .playhost { position:relative; inset:auto; }
       .livepanel.playing .playhost .vbox { flex:none; aspect-ratio:16/9; }
-      .vbox video { width:100%; height:100%; display:block; object-fit:contain; background:#000; }
+      .vbox video { position:absolute; inset:0; width:100%; height:100%; display:block; object-fit:contain; background:#000; }
+      .vbox video.cur { z-index:2; }
+      .vbox video.hdload { z-index:1; pointer-events:none; }
+      .vbox .liveph { z-index:3; }
+      .pill.hdbtn { min-height:40px; padding:0 12px; font-size:13px; font-weight:600; }
+      .pill.hdbtn:disabled { opacity:.75; cursor:default; }
+      .spin.sm { width:14px; height:14px; border-width:2px; }
       .pbar { display:flex; align-items:center; gap:12px; padding:10px 12px; background:#15171c; flex-wrap:wrap; }
       .pinfo { display:flex; align-items:center; gap:10px; flex:1; min-width:0; flex-wrap:wrap; font-size:14px; }
       .muted { color:var(--mut); font-size:13px; }

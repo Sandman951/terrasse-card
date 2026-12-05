@@ -6,8 +6,8 @@ Dashboard-Karte für Home Assistant, gebaut für eine **Reolink TrackMix** (Weit
 - **Steuerkreuz** (gedrückt halten = schwenken), Positionen, **Zoom-Regler** für das Tele-Objektiv
 - **Kamerafahrt** per Skript starten/stoppen
 - **24-h-Zeitleiste** der Aufnahmen, farbig nach Art (Tier, Person, Bewegung), Tage bis eine Woche zurück
-- **Aufnahmen-Galerie** mit Vorschaubildern, Filter und Umschalter **HD/Schnell** (High/Low res)
-- Wiedergabe direkt im großen Bild, mit „Zurück zu Live“ und Blättern
+- **Aufnahmen-Galerie** mit Vorschaubildern und Filter
+- Wiedergabe direkt im großen Bild, mit „Zurück zu Live“ und Blättern. Clips starten sofort in „Schnell“ (Unterstream); **„In HD ansehen“** lädt denselben Clip im Hintergrund in HD und wechselt an derselben Stelle
 - **Am Stück**: nach dem Ende spielt automatisch die nächstneuere Aufnahme, auch über Mitternacht hinweg, bis zur neuesten (abschaltbar, wird pro Gerät gemerkt)
 
 Die Aufnahmen kommen aus der Reolink-Medienquelle von Home Assistant (SD-Karte der Kamera). Es wird nichts zusätzlich gespeichert.
@@ -60,6 +60,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.7.0** – Clips starten immer in „Schnell“, HD auf Wunsch pro Clip ohne Unterbrechung. HD-Clips brauchen deutlich länger, bis sie spielbar sind; bisher stand das Bild so lange schwarz. Watchdog mit festen Fristen entfernt, stattdessen „Nochmal versuchen“ bei echtem Fehler. Galerie-Umschalter HD/Schnell entfällt.
 - **1.6.3** – Fix zu 1.6.2: Der Neustart greift nur noch bei echtem Stillstand (20 s ohne jedes Lade-Ereignis). Die starre 8-s-Frist brach langsam anlaufende HD-Clips auf dem iPhone ab.
 - **1.6.2** – Startet ein Clip nach 8 s nicht, wird er einmal frisch neu geladen (Kamera hält die vorige Wiedergabe manchmal noch offen), danach klare Meldung statt Ladekringel. Objektiv und Qualität werden pro Clip angezeigt. iPhone: Knopf heißt nur „Live“.
 - **1.6.1** – iPhone: Video bei der Wiedergabe war 0 px hoch (die umgebrochene Leiste füllte das 16:9-Feld). Die Leiste sitzt jetzt unter dem Video.
