@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.5.0';
+const TC_VERSION = '1.6.0';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -59,6 +59,7 @@ class TerrasseCard extends HTMLElement {
     this._lens = tcStore('lens') === '1' ? 1 : 0;
     this._hd = tcStore('hd') !== '0';
     this._liveHd = tcStore('livehd') === '1';   // Livebild: Standard Schnell (Substream)
+    this._autoNext = tcStore('autonext') !== '0'; // Aufnahmen am Stück: Standard an
     this._dayIdx = 0;
     this._filter = 'all';
     this._sel = null;
@@ -285,6 +286,7 @@ class TerrasseCard extends HTMLElement {
     const base = lens === 1 ? c.camera_tele : c.camera_wide;
     if (!base || !this._hass) return null;
     let ent = lens === 1 ? c.camera_tele_hd : c.camera_wide_hd;
+    if (ent === false) return null;   // HD für dieses Objektiv bewusst aus
     if (!ent && /standardauflosung/.test(base)) ent = base.replace('standardauflosung', 'hochauflosung');
     if (!ent || ent === base) return null;
     const st = this._hass.states[ent];
@@ -449,13 +451,17 @@ class TerrasseCard extends HTMLElement {
 
   // ---------- Wiedergabe ----------
 
-  async _playClip(clip) {
+  // reuse: das vorhandene <video> weiterverwenden (Am-Stück-Wiedergabe). So bleibt
+  // ein natives Vollbild erhalten, und der alte Clip wird durch das neue src beendet.
+  async _playClip(clip, reuse) {
     if (!clip) return;
     if (this._fs) this._setPseudoFs(false);
+    const ph = this.shadowRoot.querySelector('.playhost');
+    const video = reuse && this._play && ph ? ph.querySelector('video') : null;
     this._sel = clip.id;
     this._play = { clip, loading: true };
     if (this._live && this._live.parentNode) this._live.parentNode.removeChild(this._live);
-    this._renderPlayer();
+    if (video) this._renderBar(); else this._renderPlayer();
     this._renderTimeline();
     this._renderGallery();
     try {
@@ -466,7 +472,41 @@ class TerrasseCard extends HTMLElement {
       if (!this._play || this._play.clip !== clip) return;
       this._play = { clip, error: (e && e.message) || 'Aufnahme konnte nicht geladen werden' };
     }
-    this._renderPlayer();
+    if (video && video.isConnected && this._play.url) {
+      this._renderBar();
+      this._attachVideo(video, this._play.url, this._play.mime);
+    } else {
+      this._renderPlayer();
+    }
+  }
+
+  // Nächstneuere Aufnahme; am Tagesende weiter mit der ältesten des nächsten Tages
+  // (die Nacht liegt auf zwei Tagen). Nach der neuesten Aufnahme: Ende.
+  async _playNext() {
+    if (!this._play) return;
+    const n = this._neighbour(-1);
+    if (n) { this._playClip(n, true); return; }
+    const playing = this._play.clip;
+    while (this._dayIdx > 0) {
+      this._dayIdx -= 1;
+      this._renderDays();
+      const list = await this._dayClips();
+      // Wiedergabe inzwischen beendet oder anderer Clip gewählt -> abbrechen
+      if (!this._play || this._play.clip !== playing) return;
+      if (list.length) { this._playClip(list[list.length - 1], true); return; }
+    }
+    this._renderBar(true);
+  }
+
+  // Clips des aktuellen Tags (mit Filter), notfalls erst laden
+  async _dayClips() {
+    for (let i = 0; i < 40; i++) {
+      const e = this._cache[this._key()];
+      if (e && this._loadingKey !== this._key()) return e.error ? [] : this._shown();
+      if (this._loadingKey !== this._key()) await this._loadDay();
+      else await new Promise((ok) => setTimeout(ok, 250));
+    }
+    return [];
   }
 
   _stopPlay() {
@@ -665,6 +705,11 @@ class TerrasseCard extends HTMLElement {
       this._toggleFullscreen();
     } else if (d.act === 'livehd') {
       this._toggleLiveHd();
+    } else if (d.act === 'autonext') {
+      this._autoNext = !this._autoNext;
+      tcStore('autonext', this._autoNext ? '1' : '0');
+      t.classList.toggle('on', this._autoNext);
+      t.setAttribute('aria-pressed', String(this._autoNext));
     } else if (d.act === 'live') {
       this._stopPlay();
     } else if (d.act === 'prev' || d.act === 'next') {
@@ -872,25 +917,12 @@ class TerrasseCard extends HTMLElement {
     ph.hidden = false;
     r.querySelector('.livepanel').classList.add('playing');
     const p = this._play;
-    const t = TC_TYPES[p.clip.primary];
-    const day = this._days()[this._dayIdx].label;
-    const older = this._neighbour(1), newer = this._neighbour(-1);
-    const bar = `
-      <div class="pbar">
-        <button type="button" class="pill live" data-act="live">${TC_I.live}Zurück zu Live</button>
-        <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
-          <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
-          <span class="muted">${p.clip.dur} · ${this._hd ? 'HD' : 'Schnell'} · ${this._lens ? 'Tele' : 'Weitwinkel'}</span></span>
-        <span class="pnav">
-          <button type="button" class="iconbtn" data-act="prev" ${older ? '' : 'disabled'} aria-label="Ältere Aufnahme">${TC_I.left}</button>
-          <button type="button" class="iconbtn" data-act="next" ${newer ? '' : 'disabled'} aria-label="Neuere Aufnahme">${TC_I.right}</button>
-        </span>
-      </div>`;
     let body;
     if (p.error) body = `<div class="liveph">Aufnahme konnte nicht geladen werden.<small>${tcEsc(p.error)}</small></div>`;
     else if (p.loading || !p.url) body = '<div class="liveph"><span class="spin"></span>Aufnahme wird geladen …</div>';
     else body = '<video controls playsinline autoplay muted preload="auto"></video>';
-    ph.innerHTML = `<div class="vbox">${body}</div>${bar}`;
+    ph.innerHTML = `<div class="vbox">${body}</div><div class="pbar"></div>`;
+    this._renderBar();
     const v = ph.querySelector('video');
     if (v) {
       v.addEventListener('error', () => {
@@ -899,8 +931,30 @@ class TerrasseCard extends HTMLElement {
           this._renderPlayer();
         }
       });
+      v.addEventListener('ended', () => { if (this._autoNext && this._play) this._playNext(); });
       this._attachVideo(v, p.url, p.mime);
     }
+  }
+
+  // Leiste unter dem Video; wird ohne das Video neu gezeichnet (Am-Stück-Wiedergabe)
+  _renderBar(finished) {
+    const el = this.shadowRoot.querySelector('.playhost .pbar');
+    if (!el || !this._play) return;
+    const p = this._play;
+    const t = TC_TYPES[p.clip.primary];
+    const day = this._days()[this._dayIdx].label;
+    const older = this._neighbour(1), newer = this._neighbour(-1);
+    el.innerHTML = `
+        <button type="button" class="pill live" data-act="live">${TC_I.live}Zurück zu Live</button>
+        <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
+          <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
+          <span class="muted">${p.clip.dur} · ${this._hd ? 'HD' : 'Schnell'} · ${this._lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${finished ? ' · neueste Aufnahme, Ende' : ''}</span></span>
+        <button type="button" class="pill auto ${this._autoNext ? 'on' : ''}" data-act="autonext" aria-pressed="${this._autoNext}"
+          aria-label="Aufnahmen am Stück abspielen">${TC_I.play}Am Stück</button>
+        <span class="pnav">
+          <button type="button" class="iconbtn" data-act="prev" ${older ? '' : 'disabled'} aria-label="Ältere Aufnahme">${TC_I.left}</button>
+          <button type="button" class="iconbtn" data-act="next" ${newer ? '' : 'disabled'} aria-label="Neuere Aufnahme">${TC_I.right}</button>
+        </span>`;
   }
 
   _css() {
@@ -968,6 +1022,9 @@ class TerrasseCard extends HTMLElement {
             .pill { min-height:44px; padding:0 16px; border:1px solid var(--line); border-radius:12px; background:#22262e; font-size:14px; display:inline-flex; align-items:center; gap:8px; }
       .pill:active, .d:active { background:#2c313b; }
       .pill.live { border-color:#5a2a2a; background:#2a1b1b; color:#ffb4b4; font-weight:600; }
+      .pill.auto { min-height:40px; padding:0 12px; font-size:13px; color:var(--mut); }
+      .pill.auto svg { width:16px; height:16px; }
+      .pill.auto.on { border-color:#2f4a86; background:#1c2a44; color:#cfe0ff; font-weight:600; }
       .drivebtn { min-height:44px; padding:0 18px; border:0; border-radius:12px; background:var(--acc); color:#fff; font-size:14px; font-weight:600; }
       .drivebtn.stop { background:#b5462f; }
       .dpad[hidden], .presets[hidden] { display:none; }

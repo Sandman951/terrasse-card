@@ -8,6 +8,7 @@ Dashboard-Karte für Home Assistant, gebaut für eine **Reolink TrackMix** (Weit
 - **24-h-Zeitleiste** der Aufnahmen, farbig nach Art (Tier, Person, Bewegung), Tage bis eine Woche zurück
 - **Aufnahmen-Galerie** mit Vorschaubildern, Filter und Umschalter **HD/Schnell** (High/Low res)
 - Wiedergabe direkt im großen Bild, mit „Zurück zu Live“ und Blättern
+- **Am Stück**: nach dem Ende spielt automatisch die nächstneuere Aufnahme, auch über Mitternacht hinweg, bis zur neuesten (abschaltbar, wird pro Gerät gemerkt)
 
 Die Aufnahmen kommen aus der Reolink-Medienquelle von Home Assistant (SD-Karte der Kamera). Es wird nichts zusätzlich gespeichert.
 
@@ -28,7 +29,7 @@ subtitle: Reolink TrackMix
 camera_wide: camera.terrasse_standardauflosung_objektiv_0   # Pflicht
 camera_tele: camera.terrasse_standardauflosung_objektiv_1   # optional
 camera_wide_hd: camera.terrasse_hochauflosung_objektiv_0    # optional, HD-Livebild
-camera_tele_hd: camera.terrasse_hochauflosung_objektiv_1    # optional, HD-Livebild
+camera_tele_hd: camera.terrasse_hochauflosung_objektiv_1    # optional, HD-Livebild; false = kein HD für dieses Objektiv
 preset_select: select.terrasse_ptz_voreinstellung
 presets:
   - { label: Grundstellung, option: Grundstellung, lens: 0 }
@@ -59,6 +60,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.6.0** – Aufnahmen „Am Stück“ abspielen (auch über Mitternacht, Ende nach der neuesten). `camera_wide_hd`/`camera_tele_hd: false` schaltet HD für ein Objektiv ab.
 - **1.5.0** – Livebild: Umschalter HD/SD (Haupt-/Unterstream), Wahl wird pro Gerät gemerkt, Standard SD.
 - **1.4.1** – Fix: Beim Wechsel der Aufnahme wird der alte Player beendet. Vorher blieben auf dem iPad Verbindungen offen, und ab der dritten Aufnahme lief nichts mehr.
 - **1.4.0** – Für den Marketplace: alle Entitäten aus der Konfiguration, Reolink-Quelle wird automatisch erkannt, nicht konfigurierte Teile werden ausgeblendet.
