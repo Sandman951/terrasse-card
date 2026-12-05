@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.7.0';
+const TC_VERSION = '1.7.1';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -503,11 +503,11 @@ class TerrasseCard extends HTMLElement {
     }
   }
 
-  // HD für den laufenden Clip: Hauptstream-Clip suchen, unsichtbar laden,
-  // bei genug Daten an der aktuellen Stelle übernehmen.
+  // HD für den laufenden Clip: Hauptstream-Clip suchen, im Hintergrund laden,
+  // dann an derselben Stelle übernehmen.
   async _upgradeHd() {
     const play = this._play;
-    if (!play || !play.url || play.hd) return;
+    if (!play || !play.url || (play.hd && play.hd !== 'error')) return;
     play.hd = 'loading';
     this._renderBar();
     const fail = (msg) => {
@@ -517,51 +517,76 @@ class TerrasseCard extends HTMLElement {
       play.hdError = msg;
       this._renderBar();
     };
-    let url, mime;
     try {
-      const hdClip = await this._findHdClip(play);
-      if (!hdClip) { fail('keine HD-Aufnahme zu diesem Clip'); return; }
-      const r = await this._hass.callWS({ type: 'media_source/resolve_media', media_content_id: hdClip.id, expires: 7200 });
-      url = this._hass.hassUrl(r.url); mime = r.mime_type || '';
+      if (!play.hdUrl) {
+        const hdClip = await this._findHdClip(play);
+        if (!hdClip) { fail('keine HD-Aufnahme zu diesem Clip'); return; }
+        const r = await this._hass.callWS({ type: 'media_source/resolve_media', media_content_id: hdClip.id, expires: 7200 });
+        play.hdUrl = this._hass.hassUrl(r.url);
+        play.hdMime = r.mime_type || '';
+        play.hdOffset = play.clip.sec - hdClip.sec;   // Startzeiten können um 1–2 s abweichen
+      }
     } catch (e) { fail((e && e.message) || 'HD nicht verfügbar'); return; }
     if (this._play !== play) return;
+    this._swapIn(play, play.hdUrl, play.hdMime, play.hdOffset || 0, 'on', () => fail('HD-Wiedergabe in diesem Browser nicht möglich'));
+  }
+
+  // Zurück auf „Schnell“: läuft gleich wieder an, ebenfalls an derselben Stelle
+  _downgradeSd() {
+    const play = this._play;
+    if (!play || play.hd !== 'on') return;
+    play.hd = 'back';
+    this._renderBar();
+    this._swapIn(play, play.url, play.mime, -(play.hdOffset || 0), null, () => {
+      if (this._play !== play) return;
+      this._dropHdVideo();
+      play.hd = 'on';
+      this._renderBar();
+    });
+  }
+
+  // Lädt url in einem zweiten Player hinter dem sichtbaren und übernimmt,
+  // sobald er läuft, an der aktuellen Stelle (+ offset Sekunden).
+  // Der Hintergrund-Player spielt stumm mit: iOS puffert nur Videos, die
+  // abgespielt werden und nicht ausgeblendet sind.
+  _swapIn(play, url, mime, offset, newState, onFail) {
     const box = this.shadowRoot.querySelector('.playhost .vbox');
-    const sd = box && box.querySelector('video.cur');
-    if (!box || !sd) return;
-    const hd = document.createElement('video');
-    hd.className = 'hdload';
-    hd.muted = true; hd.playsInline = true; hd.preload = 'auto';
-    hd.setAttribute('playsinline', ''); hd.setAttribute('muted', '');
-    box.appendChild(hd);
+    const cur = box && box.querySelector('video.cur');
+    if (!box || !cur) return;
+    this._dropHdVideo();
+    const nv = document.createElement('video');
+    nv.className = 'hdload';
+    nv.muted = true; nv.playsInline = true; nv.preload = 'auto';
+    nv.setAttribute('playsinline', ''); nv.setAttribute('muted', '');
+    box.appendChild(nv);
     let swapped = false;
     const swap = () => {
-      if (swapped || this._play !== play || !hd.isConnected) return;
+      if (swapped || this._play !== play || !nv.isConnected) return;
       swapped = true;
-      // an derselben Stelle weiter; war „Schnell“ schon am Ende, HD von vorn
-      const t = sd.ended ? 0 : sd.currentTime;
+      // an derselben Stelle weiter; war der alte Player schon am Ende, von vorn
+      const t = cur.ended ? 0 : Math.max(0, cur.currentTime + offset);
+      const paused = cur.paused && !cur.ended;
       const go = () => {
-        if (this._play !== play || !hd.isConnected) return;
-        hd.controls = true;
-        hd.className = 'cur';
-        this._wireVideo(hd);
-        sd.className = 'old';
-        try { sd.pause(); } catch (e) { /* egal */ }
-        this._releaseOne(sd);
-        sd.remove();
-        play.hd = 'on';
+        if (this._play !== play || !nv.isConnected) return;
+        nv.controls = true;
+        nv.className = 'cur';
+        this._wireVideo(nv);
+        cur.className = 'old';
+        this._releaseOne(cur);
+        cur.remove();
+        play.hd = newState;
         this._renderBar();
-        const p = hd.play(); if (p && p.catch) p.catch(() => {});
+        if (paused) { try { nv.pause(); } catch (e) { /* egal */ } }
+        else { const p = nv.play(); if (p && p.catch) p.catch(() => {}); }
       };
-      if (t > 0.5 && isFinite(hd.duration) && t < hd.duration) {
-        hd.addEventListener('seeked', go, { once: true });
-        try { hd.currentTime = t; } catch (e) { go(); }
+      if (t > 0.5 && isFinite(nv.duration) && t < nv.duration) {
+        nv.addEventListener('seeked', go, { once: true });
+        try { nv.currentTime = t; } catch (e) { go(); }
       } else { go(); }
     };
-    // Der HD-Player liegt hinter dem sichtbaren und spielt stumm mit: iOS puffert
-    // nur Videos, die abgespielt werden und nicht ausgeblendet sind.
-    hd.addEventListener('playing', swap);
-    hd.addEventListener('error', () => fail('HD-Wiedergabe in diesem Browser nicht möglich'));
-    this._attachVideo(hd, url, mime);
+    nv.addEventListener('playing', swap);
+    nv.addEventListener('error', onFail);
+    this._attachVideo(nv, url, mime);
   }
 
   _dropHdVideo() {
@@ -665,7 +690,7 @@ class TerrasseCard extends HTMLElement {
     });
     v.addEventListener('ended', () => {
       if (!v.classList.contains('cur') || !this._play) return;
-      if (this._play.hd === 'loading') return;   // HD kommt gleich und spielt dann von vorn
+      if (this._play.hd === 'loading' || this._play.hd === 'back') return;   // Wechsel läuft, neuer Player spielt dann von vorn
       if (this._autoNext) this._playNext();
     });
   }
@@ -807,8 +832,9 @@ class TerrasseCard extends HTMLElement {
     } else if (d.act === 'livehd') {
       this._toggleLiveHd();
     } else if (d.act === 'hd') {
-      if (this._play && this._play.hd === 'error') this._play.hd = null;
       this._upgradeHd();
+    } else if (d.act === 'sd') {
+      this._downgradeSd();
     } else if (d.act === 'replay') {
       if (this._play) this._playClip(this._play.clip);
     } else if (d.act === 'autonext') {
@@ -1040,9 +1066,10 @@ class TerrasseCard extends HTMLElement {
         <button type="button" class="pill live" data-act="live" aria-label="Zurück zu Live">${TC_I.live}<span class="lfull">Zurück zu Live</span><span class="lshort">Live</span></button>
         <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
           <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
-          <span class="muted">${p.clip.dur} · ${p.hd === 'on' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${finished ? ' · Ende' : ''}</span></span>
-        ${p.url && p.hd !== 'on' ? `<button type="button" class="pill hdbtn" data-act="hd" ${p.hd === 'loading' ? 'disabled' : ''}
-          aria-label="Diesen Clip in HD ansehen">${p.hd === 'loading' ? '<span class="spin sm"></span>HD lädt' : p.hd === 'error' ? 'HD nochmal' : 'In HD ansehen'}</button>` : ''}
+          <span class="muted">${p.clip.dur} · ${p.hd === 'on' || p.hd === 'back' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${finished ? ' · Ende' : ''}</span></span>
+        ${p.url ? (p.hd === 'on' || p.hd === 'back'
+          ? `<button type="button" class="pill hdbtn on" data-act="sd" ${p.hd === 'back' ? 'disabled' : ''} aria-label="Zurück zu Schnell">${p.hd === 'back' ? '<span class="spin sm"></span>' : ''}<span class="lfull">Zurück zu Schnell</span><span class="lshort">SD</span></button>`
+          : `<button type="button" class="pill hdbtn" data-act="hd" ${p.hd === 'loading' ? 'disabled' : ''} aria-label="Diesen Clip in HD ansehen">${p.hd === 'loading' ? '<span class="spin sm"></span><span class="lfull">HD lädt</span><span class="lshort">HD</span>' : p.hd === 'error' ? '<span class="lfull">HD nochmal</span><span class="lshort">HD ↻</span>' : '<span class="lfull">In HD ansehen</span><span class="lshort">HD</span>'}</button>`) : ''}
         <button type="button" class="pill auto ${this._autoNext ? 'on' : ''}" data-act="autonext" aria-pressed="${this._autoNext}"
           aria-label="Aufnahmen am Stück abspielen">${TC_I.play}Am Stück</button>
         <span class="pnav">
@@ -1108,6 +1135,7 @@ class TerrasseCard extends HTMLElement {
       .vbox .liveph { z-index:3; }
       .pill.hdbtn { min-height:40px; padding:0 12px; font-size:13px; font-weight:600; }
       .pill.hdbtn:disabled { opacity:.75; cursor:default; }
+      .pill.hdbtn.on { border-color:#5a4a1f; background:#2e2614; color:#f5d58a; }
       .spin.sm { width:14px; height:14px; border-width:2px; }
       .pbar { display:flex; align-items:center; gap:12px; padding:10px 12px; background:#15171c; flex-wrap:wrap; }
       .pinfo { display:flex; align-items:center; gap:10px; flex:1; min-width:0; flex-wrap:wrap; font-size:14px; }
@@ -1191,10 +1219,15 @@ class TerrasseCard extends HTMLElement {
         .grid { grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; }
         .controls { grid-template-columns:1fr; justify-items:center; } .cl { align-items:center; } .row { justify-content:center; }
         .pbar { gap:8px; padding:10px; }
-        .pinfo { order:-1; flex-basis:100%; gap:8px; }
-        .pbar .pill.live { padding:0 14px; }
+        /* iPhone: oben Info + Blättern, darunter die Knöpfe */
+        .pinfo { order:-3; flex:1 1 0; min-width:0; gap:6px 8px; }
+        .pnav { order:-2; align-self:flex-start; }
+        .pbar::before { content:''; order:-1; flex-basis:100%; height:0; }
+        .pbar .pill.live { padding:0 10px; gap:6px; }
+        .pbar .pill.hdbtn, .pbar .pill.auto { padding:0 10px; gap:6px; }
+        .pbar .pill { min-height:40px; }
+        .pnav { gap:4px; } .pnav .iconbtn { width:38px; height:40px; }
         .lfull { display:none; } .lshort { display:inline; }
-        .pnav { margin-left:auto; }
       }`;
   }
 }

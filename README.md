@@ -60,6 +60,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.7.1** – „Zurück zu Schnell“ (iPhone: „SD“) im HD-Modus, ebenfalls an derselben Stelle; Startzeit-Unterschied zwischen HD- und Schnell-Datei wird ausgeglichen. iPhone: Info und Blättern oben, Knöpfe darunter.
 - **1.7.0** – Clips starten immer in „Schnell“, HD auf Wunsch pro Clip ohne Unterbrechung. HD-Clips brauchen deutlich länger, bis sie spielbar sind; bisher stand das Bild so lange schwarz. Watchdog mit festen Fristen entfernt, stattdessen „Nochmal versuchen“ bei echtem Fehler. Galerie-Umschalter HD/Schnell entfällt.
 - **1.6.3** – Fix zu 1.6.2: Der Neustart greift nur noch bei echtem Stillstand (20 s ohne jedes Lade-Ereignis). Die starre 8-s-Frist brach langsam anlaufende HD-Clips auf dem iPhone ab.
 - **1.6.2** – Startet ein Clip nach 8 s nicht, wird er einmal frisch neu geladen (Kamera hält die vorige Wiedergabe manchmal noch offen), danach klare Meldung statt Ladekringel. Objektiv und Qualität werden pro Clip angezeigt. iPhone: Knopf heißt nur „Live“.
