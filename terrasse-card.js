@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.6.1';
+const TC_VERSION = '1.6.2';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -458,8 +458,11 @@ class TerrasseCard extends HTMLElement {
     if (this._fs) this._setPseudoFs(false);
     const ph = this.shadowRoot.querySelector('.playhost');
     const video = reuse && this._play && ph ? ph.querySelector('video') : null;
+    this._clearWatchdog();
     this._sel = clip.id;
-    this._play = { clip, loading: true };
+    // Objektiv und Qualität gehören zum Clip, nicht zur aktuellen Auswahl
+    const meta = { clip, lens: this._lens, hd: this._hd };
+    this._play = Object.assign({ loading: true }, meta);
     if (this._live && this._live.parentNode) this._live.parentNode.removeChild(this._live);
     if (video) this._renderBar(); else this._renderPlayer();
     this._renderTimeline();
@@ -467,23 +470,57 @@ class TerrasseCard extends HTMLElement {
     try {
       const r = await this._hass.callWS({ type: 'media_source/resolve_media', media_content_id: clip.id, expires: 7200 });
       if (!this._play || this._play.clip !== clip) return;
-      this._play = { clip, url: this._hass.hassUrl(r.url), mime: r.mime_type || '' };
+      this._play = Object.assign({ url: this._hass.hassUrl(r.url), mime: r.mime_type || '' }, meta);
     } catch (e) {
       if (!this._play || this._play.clip !== clip) return;
-      this._play = { clip, error: (e && e.message) || 'Aufnahme konnte nicht geladen werden' };
+      this._play = Object.assign({ error: (e && e.message) || 'Aufnahme konnte nicht geladen werden' }, meta);
     }
     if (video && video.isConnected && this._play.url) {
       this._renderBar();
       this._attachVideo(video, this._play.url, this._play.mime);
+      this._armWatchdog(video);
     } else {
       this._renderPlayer();
     }
+  }
+
+  // Startet ein Clip nicht (Kamera hält die vorige Wiedergabe noch offen, die
+  // TrackMix erlaubt nur 2 Hauptstreams), nach 8 s einmal frisch neu laden.
+  _armWatchdog(video) {
+    this._clearWatchdog();
+    const play = this._play;
+    if (!play || !play.url) return;
+    const started = () => {
+      if (play.started) return;
+      play.started = true;
+      this._clearWatchdog();
+      if (play.retried && this._play === play) this._renderBar();
+    };
+    video.addEventListener('playing', started);
+    video.addEventListener('loadeddata', started);
+    this._watchdog = setTimeout(() => {
+      this._watchdog = null;
+      if (this._play !== play || play.started || video.readyState >= 2) return;
+      if (!play.retried) {
+        play.retried = true;
+        this._renderPlayer();   // gibt den alten Player frei, neues <video>, gleicher Clip
+      } else {
+        this._play = Object.assign({}, play, { url: null, error: 'Die Aufnahme startet nicht. Die Kamera ist vermutlich noch mit einer anderen Wiedergabe beschäftigt – bitte gleich nochmal antippen.' });
+        this._renderPlayer();
+      }
+    }, 8000);
+  }
+
+  _clearWatchdog() {
+    if (this._watchdog) { clearTimeout(this._watchdog); this._watchdog = null; }
   }
 
   // Nächstneuere Aufnahme; am Tagesende weiter mit der ältesten des nächsten Tages
   // (die Nacht liegt auf zwei Tagen). Nach der neuesten Aufnahme: Ende.
   async _playNext() {
     if (!this._play) return;
+    // Objektiv/Qualität während der Wiedergabe gewechselt: Liste passt nicht mehr -> Ende
+    if (this._play.lens !== this._lens || this._play.hd !== this._hd) { this._renderBar(true); return; }
     const n = this._neighbour(-1);
     if (n) { this._playClip(n, true); return; }
     const playing = this._play.clip;
@@ -510,6 +547,7 @@ class TerrasseCard extends HTMLElement {
   }
 
   _stopPlay() {
+    this._clearWatchdog();
     this._destroyHls();
     this._play = null;
     this._sel = null;
@@ -933,6 +971,7 @@ class TerrasseCard extends HTMLElement {
       });
       v.addEventListener('ended', () => { if (this._autoNext && this._play) this._playNext(); });
       this._attachVideo(v, p.url, p.mime);
+      this._armWatchdog(v);
     }
   }
 
@@ -945,10 +984,10 @@ class TerrasseCard extends HTMLElement {
     const day = this._days()[this._dayIdx].label;
     const older = this._neighbour(1), newer = this._neighbour(-1);
     el.innerHTML = `
-        <button type="button" class="pill live" data-act="live">${TC_I.live}Zurück zu Live</button>
+        <button type="button" class="pill live" data-act="live" aria-label="Zurück zu Live">${TC_I.live}<span class="lfull">Zurück zu Live</span><span class="lshort">Live</span></button>
         <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
           <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
-          <span class="muted">${p.clip.dur} · ${this._hd ? 'HD' : 'Schnell'} · ${this._lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${finished ? ' · neueste Aufnahme, Ende' : ''}</span></span>
+          <span class="muted">${p.clip.dur} · ${p.hd ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.retried && !p.started && !p.error ? ' · erneuter Versuch …' : ''}${finished ? ' · Ende' : ''}</span></span>
         <button type="button" class="pill auto ${this._autoNext ? 'on' : ''}" data-act="autonext" aria-pressed="${this._autoNext}"
           aria-label="Aufnahmen am Stück abspielen">${TC_I.play}Am Stück</button>
         <span class="pnav">
@@ -1027,6 +1066,7 @@ class TerrasseCard extends HTMLElement {
             .pill { min-height:44px; padding:0 16px; border:1px solid var(--line); border-radius:12px; background:#22262e; font-size:14px; display:inline-flex; align-items:center; gap:8px; }
       .pill:active, .d:active { background:#2c313b; }
       .pill.live { border-color:#5a2a2a; background:#2a1b1b; color:#ffb4b4; font-weight:600; }
+      .lshort { display:none; }
       .pill.auto { min-height:40px; padding:0 12px; font-size:13px; color:var(--mut); }
       .pill.auto svg { width:16px; height:16px; }
       .pill.auto.on { border-color:#2f4a86; background:#1c2a44; color:#cfe0ff; font-weight:600; }
@@ -1091,7 +1131,8 @@ class TerrasseCard extends HTMLElement {
         .controls { grid-template-columns:1fr; justify-items:center; } .cl { align-items:center; } .row { justify-content:center; }
         .pbar { gap:8px; padding:10px; }
         .pinfo { order:-1; flex-basis:100%; gap:8px; }
-        .pbar .pill.live { flex:1; justify-content:center; padding:0 10px; }
+        .pbar .pill.live { padding:0 14px; }
+        .lfull { display:none; } .lshort { display:inline; }
         .pnav { margin-left:auto; }
       }`;
   }
