@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.4.0';
+const TC_VERSION = '1.4.1';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -443,6 +443,18 @@ class TerrasseCard extends HTMLElement {
     if (this._hls) { try { this._hls.destroy(); } catch (e) { /* egal */ } this._hls = null; }
   }
 
+  // Alten Player wirklich beenden: Safari lädt sonst im Hintergrund weiter und
+  // belegt Wiedergabeplätze der Kamera (ab dem 3. Clip nur noch Ladekringel).
+  _releaseVideo() {
+    this._destroyHls();
+    const r = this.shadowRoot;
+    const ph = r && r.querySelector('.playhost');
+    if (!ph) return;
+    ph.querySelectorAll('video').forEach((v) => {
+      try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* egal */ }
+    });
+  }
+
   async _attachVideo(video, url, mime) {
     this._destroyHls();
     const isHls = /mpegurl/i.test(mime) || /\.m3u8(\?|$)/.test(url);
@@ -800,6 +812,7 @@ class TerrasseCard extends HTMLElement {
     const ph = r.querySelector('.playhost');
     const lh = r.querySelector('.livehost');
     this._renderBadges();
+    this._releaseVideo();
     if (!this._play) {
       ph.hidden = true;
       ph.innerHTML = '';

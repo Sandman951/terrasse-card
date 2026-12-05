@@ -57,6 +57,7 @@ Alles außer `camera_wide` ist optional; nicht konfigurierte Teile werden ausgeb
 ## Versionen
 
 - **1.4.0** – Für den Marketplace: alle Entitäten aus der Konfiguration, Reolink-Quelle wird automatisch erkannt, nicht konfigurierte Teile werden ausgeblendet.
+- **1.4.1** – Fix: Beim Wechsel der Aufnahme wird der alte Player beendet. Vorher blieben auf dem iPad Verbindungen offen, und ab der dritten Aufnahme lief nichts mehr.
 - **1.3.2** – iPhone: Livebild läuft nach dem Verlassen des Vollbilds weiter.
 - **1.3.1** – Kamerafahrt-Taste springt nach Ende der Fahrt zurück.
 - **1.3.0** – Zoom-Regler für das Tele-Objektiv.
