@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.7.2';
+const TC_VERSION = '1.7.3';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -530,27 +530,40 @@ class TerrasseCard extends HTMLElement {
       ({ url, mime } = await this._resolve(play.hdClip.id));
     } catch (e) { fail((e && e.message) || 'HD nicht verfügbar'); return; }
     if (this._play !== play) return;
-    this._swapIn(play, url, mime, play.hdOffset || 0, 'on', () => fail('HD-Wiedergabe in diesem Browser nicht möglich'));
+    this._swapIn(play, url, mime, play.hdOffset || 0, 'on', (code) => fail(`HD-Wiedergabe fehlgeschlagen (${code})`));
   }
 
-  // Zurück auf „Schnell“: läuft gleich wieder an, ebenfalls an derselben Stelle
+  // Zurück auf „Schnell“: im selben Player die Quelle tauschen und an derselben
+  // Stelle weiter. Schnell lädt in 1–2 s, ein zweiter Hintergrund-Player ist hier
+  // unnötig (auf dem iPhone scheiterte das neben dem laufenden HD-Video).
   async _downgradeSd() {
     const play = this._play;
-    if (!play || play.hd !== 'on') return;
+    const v = this.shadowRoot.querySelector('.playhost .vbox video.cur');
+    if (!play || play.hd !== 'on' || !v) return;
     play.hd = 'back';
+    play.sdError = null;
     this._renderBar();
-    const fail = () => {
+    const fail = (why) => {
       if (this._play !== play) return;
-      this._dropHdVideo();
       play.hd = 'on';
-      play.sdError = true;
+      play.sdError = why || 'unbekannt';
       this._renderBar();
     };
     let url, mime;
-    try { ({ url, mime } = await this._resolve(play.clip.id)); } catch (e) { fail(); return; }
-    if (this._play !== play) return;
-    play.sdError = false;
-    this._swapIn(play, url, mime, -(play.hdOffset || 0), null, fail);
+    try { ({ url, mime } = await this._resolve(play.clip.id)); } catch (e) { fail((e && e.message) || 'Adresse'); return; }
+    if (this._play !== play || !v.isConnected) return;
+    const t = v.ended ? 0 : Math.max(0, v.currentTime - (play.hdOffset || 0));
+    const paused = v.paused && !v.ended;
+    this._dropHdVideo();
+    const onMeta = () => {
+      if (this._play !== play) return;
+      if (t > 0.5 && isFinite(v.duration) && t < v.duration) { try { v.currentTime = t; } catch (e) { /* egal */ } }
+      play.hd = null;
+      this._renderBar();
+      if (paused) { try { v.pause(); } catch (e) { /* egal */ } }
+    };
+    v.addEventListener('loadedmetadata', onMeta, { once: true });
+    this._attachVideo(v, url, mime);
   }
 
   async _resolve(id) {
@@ -598,7 +611,7 @@ class TerrasseCard extends HTMLElement {
       } else { go(); }
     };
     nv.addEventListener('playing', swap);
-    nv.addEventListener('error', onFail);
+    nv.addEventListener('error', () => onFail(`Code ${nv.error ? nv.error.code : '?'}`));
     this._attachVideo(nv, url, mime);
   }
 
@@ -696,6 +709,14 @@ class TerrasseCard extends HTMLElement {
   // Ereignisse des sichtbaren Players
   _wireVideo(v) {
     v.addEventListener('error', () => {
+      const pl = this._play;
+      if (pl && pl.hd === 'back' && v.classList.contains('cur')) {
+        pl.hd = null; pl.sdError = null;
+        pl.error = `Schnell-Wiedergabe fehlgeschlagen (Code ${v.error ? v.error.code : '?'})`;
+        this._play = Object.assign({}, pl, { url: null });
+        this._renderPlayer();
+        return;
+      }
       if (this._play && this._play.url && v.classList.contains('cur')) {
         this._play = Object.assign({}, this._play, { error: 'Wiedergabe in diesem Browser nicht möglich', url: null });
         this._renderPlayer();
@@ -1079,7 +1100,7 @@ class TerrasseCard extends HTMLElement {
         <button type="button" class="pill live" data-act="live" aria-label="Zurück zu Live">${TC_I.live}<span class="lfull">Zurück zu Live</span><span class="lshort">Live</span></button>
         <span class="pinfo"><b>${tcEsc(day)} · ${p.clip.timeFull}</b>
           <span class="tag" style="background:${t.bg};color:${t.color}">${t.label}</span>
-          <span class="muted">${p.clip.dur} · ${p.hd === 'on' || p.hd === 'back' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${p.hd === 'on' && p.sdError ? ' · Schnell gerade nicht verfügbar' : ''}${finished ? ' · Ende' : ''}</span></span>
+          <span class="muted">${p.clip.dur} · ${p.hd === 'on' || p.hd === 'back' ? 'HD' : 'Schnell'} · ${p.lens ? 'Tele' : 'Weitwinkel'}${p.loading ? ' · lädt …' : ''}${p.hd === 'error' ? ' · HD: ' + tcEsc(p.hdError || 'nicht verfügbar') : ''}${p.hd === 'on' && p.sdError ? ' · Schnell nicht verfügbar (' + tcEsc(p.sdError) + ')' : ''}${finished ? ' · Ende' : ''}</span></span>
         ${p.url ? (p.hd === 'on' || p.hd === 'back'
           ? `<button type="button" class="pill hdbtn on" data-act="sd" ${p.hd === 'back' ? 'disabled' : ''} aria-label="Zurück zu Schnell">${p.hd === 'back' ? '<span class="spin sm"></span>' : ''}<span class="lfull">Zurück zu Schnell</span><span class="lshort">SD</span></button>`
           : `<button type="button" class="pill hdbtn" data-act="hd" ${p.hd === 'loading' ? 'disabled' : ''} aria-label="Diesen Clip in HD ansehen">${p.hd === 'loading' ? '<span class="spin sm"></span><span class="lfull">HD lädt</span><span class="lshort">HD</span>' : p.hd === 'error' ? '<span class="lfull">HD nochmal</span><span class="lshort">HD ↻</span>' : '<span class="lfull">In HD ansehen</span><span class="lshort">HD</span>'}</button>`) : ''}

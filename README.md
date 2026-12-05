@@ -60,6 +60,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.7.3** – „Zurück zu Schnell“ tauscht die Quelle im selben Player (kein zweiter Hintergrund-Player neben dem HD-Video, das scheiterte auf dem iPhone). Fehler zeigen jetzt den Media-Error-Code.
 - **1.7.2** – Fix: Bei jedem Wechsel HD↔Schnell wird die Stream-Adresse frisch angefordert. Die alte HLS-Sitzung von HA ist nach dem Freigeben ihres Players nicht wieder nutzbar (iPhone: „SD“ tat nichts).
 - **1.7.1** – „Zurück zu Schnell“ (iPhone: „SD“) im HD-Modus, ebenfalls an derselben Stelle; Startzeit-Unterschied zwischen HD- und Schnell-Datei wird ausgeglichen. iPhone: Info und Blättern oben, Knöpfe darunter.
 - **1.7.0** – Clips starten immer in „Schnell“, HD auf Wunsch pro Clip ohne Unterbrechung. HD-Clips brauchen deutlich länger, bis sie spielbar sind; bisher stand das Bild so lange schwarz. Watchdog mit festen Fristen entfernt, stattdessen „Nochmal versuchen“ bei echtem Fehler. Galerie-Umschalter HD/Schnell entfällt.
