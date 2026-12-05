@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.4.1';
+const TC_VERSION = '1.5.0';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -58,6 +58,7 @@ class TerrasseCard extends HTMLElement {
     this._built = false;
     this._lens = tcStore('lens') === '1' ? 1 : 0;
     this._hd = tcStore('hd') !== '0';
+    this._liveHd = tcStore('livehd') === '1';   // Livebild: Standard Schnell (Substream)
     this._dayIdx = 0;
     this._filter = 'all';
     this._sel = null;
@@ -80,6 +81,8 @@ class TerrasseCard extends HTMLElement {
       subtitle: '',
       camera_wide: null,       // Pflicht: Livebild Weitwinkel (Objektiv 0)
       camera_tele: null,       // optional: Livebild Tele (Objektiv 1)
+      camera_wide_hd: null,    // optional: Livebild Weitwinkel in hoher Auflösung
+      camera_tele_hd: null,    // optional: Livebild Tele in hoher Auflösung
       reolink_entry: null,     // optional: wird sonst aus der Medienquelle ermittelt
       preset_select: null,
       presets: [],
@@ -110,6 +113,13 @@ class TerrasseCard extends HTMLElement {
     if (sig !== this._stateSig) { this._stateSig = sig; this._renderStatus(); }
     const z = c.zoom_entity ? (hass.states[c.zoom_entity] || {}).state : null;
     if (z !== this._zoomSig) { this._zoomSig = z; this._renderZoom(); }
+    // HD-Livebild kann nachträglich verfügbar/unverfügbar werden
+    const hdSig = [0, 1].map((l) => (this._hdEntity(l) ? '1' : '0')).join('');
+    if (hdSig !== this._hdSig) {
+      this._hdSig = hdSig;
+      this._renderBadges();
+      if (!first) this._mountLive();
+    }
     if (first) { this._mountLive(); this._loadDay(); }
   }
 
@@ -268,15 +278,42 @@ class TerrasseCard extends HTMLElement {
 
   // ---------- Live ----------
 
+  // HD-Kamera-Entität für ein Objektiv: aus der Konfiguration oder abgeleitet
+  // (…standardauflosung… -> …hochauflosung…). Nur, wenn sie in HA verfügbar ist.
+  _hdEntity(lens) {
+    const c = this._config;
+    const base = lens === 1 ? c.camera_tele : c.camera_wide;
+    if (!base || !this._hass) return null;
+    let ent = lens === 1 ? c.camera_tele_hd : c.camera_wide_hd;
+    if (!ent && /standardauflosung/.test(base)) ent = base.replace('standardauflosung', 'hochauflosung');
+    if (!ent || ent === base) return null;
+    const st = this._hass.states[ent];
+    return st && st.state !== 'unavailable' ? ent : null;
+  }
+
+  _liveEntityFor() {
+    const base = this._lens === 1 ? this._config.camera_tele : this._config.camera_wide;
+    const hd = this._liveHd ? this._hdEntity(this._lens) : null;
+    return hd || base;
+  }
+
+  _toggleLiveHd() {
+    this._liveHd = !this._liveHd;
+    tcStore('livehd', this._liveHd ? '1' : '0');
+    this._renderBadges();
+    this._mountLive();
+  }
+
   async _mountLive() {
     if (!this._hass || !this._built) return;
     const host = this.shadowRoot.querySelector('.livehost');
-    const entity = this._lens === 1 ? this._config.camera_tele : this._config.camera_wide;
+    const entity = this._liveEntityFor();
     if (this._live && this._liveEntity === entity) {
       if (!this._play && !host.contains(this._live)) host.appendChild(this._live);
       return;
     }
     this._liveEntity = entity;
+    const seq = this._mountSeq = (this._mountSeq || 0) + 1;
     let el;
     try {
       const helpers = await window.loadCardHelpers();
@@ -285,9 +322,11 @@ class TerrasseCard extends HTMLElement {
         show_name: false, show_state: false, tap_action: { action: 'none' }, hold_action: { action: 'none' },
       });
     } catch (e) {
-      host.innerHTML = '<div class="liveph">Livebild nicht verfügbar</div>';
+      if (seq === this._mountSeq) host.innerHTML = '<div class="liveph">Livebild nicht verfügbar</div>';
       return;
     }
+    // Inzwischen schon wieder umgeschaltet: diesen Stream gar nicht erst starten
+    if (seq !== this._mountSeq) return;
     el.hass = this._hass;
     if (this._live && this._live.parentNode) this._live.parentNode.removeChild(this._live);
     this._live = el;
@@ -300,6 +339,7 @@ class TerrasseCard extends HTMLElement {
     this._lens = l;
     tcStore('lens', String(l));
     this._renderLensQuality();
+    this._renderBadges();
     this._mountLive();
     this._loadDay();
   }
@@ -623,6 +663,8 @@ class TerrasseCard extends HTMLElement {
       this._call('script', 'turn_on', { entity_id: this._config.drive_toggle });
     } else if (d.act === 'fullscreen') {
       this._toggleFullscreen();
+    } else if (d.act === 'livehd') {
+      this._toggleLiveHd();
     } else if (d.act === 'live') {
       this._stopPlay();
     } else if (d.act === 'prev' || d.act === 'next') {
@@ -690,7 +732,13 @@ class TerrasseCard extends HTMLElement {
     const b = this.shadowRoot.querySelector('.badges');
     if (!b) return;
     const fsBtn = `<button type="button" class="fsbtn" data-act="fullscreen" aria-label="${this._fs ? 'Vollbild beenden' : 'Vollbild'}">${this._fs ? TC_I.exitfull : TC_I.full}</button>`;
-    b.innerHTML = this._play ? '' : `<span class="badge live">LIVE</span><span class="bright">${drive ? '<span class="badge drive">Kamerafahrt läuft</span>' : ''}${fsBtn}</span>`;
+    // HD/SD-Umschalter nur, wenn es für das aktuelle Objektiv eine HD-Entität gibt
+    const hdOk = !!this._hdEntity(this._lens);
+    const hdOn = hdOk && this._liveHd;
+    const qBtn = hdOk ? `<button type="button" class="qbtn" data-act="livehd" aria-pressed="${hdOn}"
+      aria-label="Livebild: ${hdOn ? 'hohe Auflösung, tippen für Schnell' : 'Schnell, tippen für hohe Auflösung'}">
+      <span class="${hdOn ? 'on' : ''}">HD</span><span class="${hdOn ? '' : 'on'}">SD</span></button>` : '';
+    b.innerHTML = this._play ? '' : `<span class="badge live">LIVE</span><span class="bright">${drive ? '<span class="badge drive">Kamerafahrt läuft</span>' : ''}${qBtn}${fsBtn}</span>`;
   }
 
   _renderLensQuality() {
@@ -889,6 +937,9 @@ class TerrasseCard extends HTMLElement {
       .badges { position:absolute; top:14px; left:14px; right:14px; display:flex; justify-content:space-between; pointer-events:none; }
       .bright { display:flex; gap:8px; align-items:center; margin-left:auto; }
       .fsbtn { pointer-events:auto; width:40px; height:40px; border:0; border-radius:10px; background:#000000a0; color:#fff; display:flex; align-items:center; justify-content:center; }
+      .qbtn { pointer-events:auto; height:40px; border:0; border-radius:10px; background:#000000a0; color:#fff; display:flex; align-items:center; gap:2px; padding:4px; }
+      .qbtn span { padding:0 8px; height:32px; display:flex; align-items:center; border-radius:7px; font-size:12px; font-weight:700; letter-spacing:.3px; opacity:.55; }
+      .qbtn span.on { background:#ffffff2e; opacity:1; }
       .stage.pseudofs { position:fixed; inset:0; z-index:9999; border-radius:0; aspect-ratio:auto; background:#000;
         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
       .stage:fullscreen { aspect-ratio:auto; border-radius:0; background:#000; }

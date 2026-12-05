@@ -2,7 +2,7 @@
 
 Dashboard-Karte für Home Assistant, gebaut für eine **Reolink TrackMix** (Weitwinkel + Tele), funktioniert aber mit jeder Reolink-Kamera der offiziellen Reolink-Integration.
 
-- **Livebild** mit Umschalter Weitwinkel/Tele, Vollbild (auch auf dem iPhone)
+- **Livebild** mit Umschalter Weitwinkel/Tele, Umschalter **HD/SD** (wird pro Gerät gemerkt), Vollbild (auch auf dem iPhone)
 - **Steuerkreuz** (gedrückt halten = schwenken), Positionen, **Zoom-Regler** für das Tele-Objektiv
 - **Kamerafahrt** per Skript starten/stoppen
 - **24-h-Zeitleiste** der Aufnahmen, farbig nach Art (Tier, Person, Bewegung), Tage bis eine Woche zurück
@@ -27,6 +27,8 @@ title: Terrasse
 subtitle: Reolink TrackMix
 camera_wide: camera.terrasse_standardauflosung_objektiv_0   # Pflicht
 camera_tele: camera.terrasse_standardauflosung_objektiv_1   # optional
+camera_wide_hd: camera.terrasse_hochauflosung_objektiv_0    # optional, HD-Livebild
+camera_tele_hd: camera.terrasse_hochauflosung_objektiv_1    # optional, HD-Livebild
 preset_select: select.terrasse_ptz_voreinstellung
 presets:
   - { label: Grundstellung, option: Grundstellung, lens: 0 }
@@ -47,6 +49,7 @@ days: 7
 ```
 
 Alles außer `camera_wide` ist optional; nicht konfigurierte Teile werden ausgeblendet.
+Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hochauflosung…`-Entität selbst. Der HD/SD-Knopf im Livebild erscheint nur, wenn es für das gewählte Objektiv eine verfügbare HD-Entität gibt (bei Reolink ist die Tele-HD-Entität ab Werk deaktiviert). Standard ist SD, das schont den Upload bei Fernzugriff.
 `reolink_entry` (Config-Entry-ID) wird automatisch aus der Medienquelle ermittelt und muss nur in Sonderfällen angegeben werden.
 
 ## Hinweise
@@ -56,6 +59,7 @@ Alles außer `camera_wide` ist optional; nicht konfigurierte Teile werden ausgeb
 
 ## Versionen
 
+- **1.5.0** – Livebild: Umschalter HD/SD (Haupt-/Unterstream), Wahl wird pro Gerät gemerkt, Standard SD.
 - **1.4.1** – Fix: Beim Wechsel der Aufnahme wird der alte Player beendet. Vorher blieben auf dem iPad Verbindungen offen, und ab der dritten Aufnahme lief nichts mehr.
 - **1.4.0** – Für den Marketplace: alle Entitäten aus der Konfiguration, Reolink-Quelle wird automatisch erkannt, nicht konfigurierte Teile werden ausgeblendet.
 - **1.3.2** – iPhone: Livebild läuft nach dem Verlassen des Vollbilds weiter.
