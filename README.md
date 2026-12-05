@@ -60,6 +60,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.6.1** – iPhone: Video bei der Wiedergabe war 0 px hoch (die umgebrochene Leiste füllte das 16:9-Feld). Die Leiste sitzt jetzt unter dem Video.
 - **1.6.0** – Aufnahmen „Am Stück“ abspielen (auch über Mitternacht, Ende nach der neuesten). `camera_wide_hd`/`camera_tele_hd: false` schaltet HD für ein Objektiv ab.
 - **1.5.0** – Livebild: Umschalter HD/SD (Haupt-/Unterstream), Wahl wird pro Gerät gemerkt, Standard SD.
 - **1.4.1** – Fix: Beim Wechsel der Aufnahme wird der alte Player beendet. Vorher blieben auf dem iPad Verbindungen offen, und ab der dritten Aufnahme lief nichts mehr.

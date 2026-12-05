@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.6.0';
+const TC_VERSION = '1.6.1';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -1003,6 +1003,11 @@ class TerrasseCard extends HTMLElement {
       .badge.drive { background:#2a3550; color:#cfe0ff; font-weight:600; }
       .playhost { display:flex; flex-direction:column; }
       .playhost .vbox { position:relative; flex:1; min-height:0; background:#000; }
+      /* Wiedergabe: Video behält 16:9, die Leiste kommt darunter statt hinein
+         (auf dem iPhone hat die umgebrochene Leiste das Video sonst auf 0 px gedrückt) */
+      .livepanel.playing .stage { aspect-ratio:auto; }
+      .livepanel.playing .playhost { position:relative; inset:auto; }
+      .livepanel.playing .playhost .vbox { flex:none; aspect-ratio:16/9; }
       .vbox video { width:100%; height:100%; display:block; object-fit:contain; background:#000; }
       .pbar { display:flex; align-items:center; gap:12px; padding:10px 12px; background:#15171c; flex-wrap:wrap; }
       .pinfo { display:flex; align-items:center; gap:10px; flex:1; min-width:0; flex-wrap:wrap; font-size:14px; }
@@ -1084,6 +1089,10 @@ class TerrasseCard extends HTMLElement {
         .title { font-size:24px; }
         .grid { grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; }
         .controls { grid-template-columns:1fr; justify-items:center; } .cl { align-items:center; } .row { justify-content:center; }
+        .pbar { gap:8px; padding:10px; }
+        .pinfo { order:-1; flex-basis:100%; gap:8px; }
+        .pbar .pill.live { flex:1; justify-content:center; padding:0 10px; }
+        .pnav { margin-left:auto; }
       }`;
   }
 }
