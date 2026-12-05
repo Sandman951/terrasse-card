@@ -60,6 +60,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.6.3** – Fix zu 1.6.2: Der Neustart greift nur noch bei echtem Stillstand (20 s ohne jedes Lade-Ereignis). Die starre 8-s-Frist brach langsam anlaufende HD-Clips auf dem iPhone ab.
 - **1.6.2** – Startet ein Clip nach 8 s nicht, wird er einmal frisch neu geladen (Kamera hält die vorige Wiedergabe manchmal noch offen), danach klare Meldung statt Ladekringel. Objektiv und Qualität werden pro Clip angezeigt. iPhone: Knopf heißt nur „Live“.
 - **1.6.1** – iPhone: Video bei der Wiedergabe war 0 px hoch (die umgebrochene Leiste füllte das 16:9-Feld). Die Leiste sitzt jetzt unter dem Video.
 - **1.6.0** – Aufnahmen „Am Stück“ abspielen (auch über Mitternacht, Ende nach der neuesten). `camera_wide_hd`/`camera_tele_hd: false` schaltet HD für ein Objektiv ab.

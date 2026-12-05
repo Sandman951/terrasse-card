@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.6.2';
+const TC_VERSION = '1.6.3';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -484,12 +484,32 @@ class TerrasseCard extends HTMLElement {
     }
   }
 
-  // Startet ein Clip nicht (Kamera hält die vorige Wiedergabe noch offen, die
-  // TrackMix erlaubt nur 2 Hauptstreams), nach 8 s einmal frisch neu laden.
+  // Hängt ein Clip, bevor er startet, einmal frisch neu laden. Maßgeblich ist,
+  // ob noch Daten kommen: Jedes Lade-Ereignis setzt die Frist zurück, nur echter
+  // Stillstand (STALL_MS ohne jedes Ereignis) löst den Neustart aus. HD-Clips
+  // brauchen auf dem iPhone zum Anlaufen deutlich länger als 8 s.
   _armWatchdog(video) {
+    const STALL_MS = 20000;
     this._clearWatchdog();
     const play = this._play;
     if (!play || !play.url) return;
+    const fire = () => {
+      this._watchdog = null;
+      if (this._play !== play || play.started || !video.isConnected) return;
+      if (video.readyState >= 2) return;   // geladen, wartet nur (z. B. auf Antippen)
+      if (!play.retried) {
+        play.retried = true;
+        this._renderPlayer();   // gibt den alten Player frei, neues <video>, gleicher Clip
+      } else {
+        this._play = Object.assign({}, play, { url: null, error: 'Die Aufnahme lädt nicht weiter. Bitte gleich nochmal antippen.' });
+        this._renderPlayer();
+      }
+    };
+    const arm = () => {
+      if (play.started || this._play !== play) return;
+      clearTimeout(this._watchdog);
+      this._watchdog = setTimeout(fire, STALL_MS);
+    };
     const started = () => {
       if (play.started) return;
       play.started = true;
@@ -497,18 +517,8 @@ class TerrasseCard extends HTMLElement {
       if (play.retried && this._play === play) this._renderBar();
     };
     video.addEventListener('playing', started);
-    video.addEventListener('loadeddata', started);
-    this._watchdog = setTimeout(() => {
-      this._watchdog = null;
-      if (this._play !== play || play.started || video.readyState >= 2) return;
-      if (!play.retried) {
-        play.retried = true;
-        this._renderPlayer();   // gibt den alten Player frei, neues <video>, gleicher Clip
-      } else {
-        this._play = Object.assign({}, play, { url: null, error: 'Die Aufnahme startet nicht. Die Kamera ist vermutlich noch mit einer anderen Wiedergabe beschäftigt – bitte gleich nochmal antippen.' });
-        this._renderPlayer();
-      }
-    }, 8000);
+    ['loadstart', 'progress', 'loadedmetadata', 'loadeddata', 'canplay', 'timeupdate'].forEach((t) => video.addEventListener(t, arm));
+    arm();
   }
 
   _clearWatchdog() {
