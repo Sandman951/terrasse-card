@@ -30,6 +30,7 @@ camera_wide: camera.terrasse_standardauflosung_objektiv_0   # Pflicht
 camera_tele: camera.terrasse_standardauflosung_objektiv_1   # optional
 camera_wide_hd: camera.terrasse_hochauflosung_objektiv_0    # optional, HD-Livebild
 camera_tele_hd: camera.terrasse_hochauflosung_objektiv_1    # optional, HD-Livebild; false = kein HD für dieses Objektiv
+camera_tele_hd_query: "(pointer: fine)"                     # optional: HD-Knopf nur auf Geräten mit Maus (PC)
 preset_select: select.terrasse_ptz_voreinstellung
 presets:
   - { label: Grundstellung, option: Grundstellung, lens: 0 }
@@ -60,6 +61,7 @@ Fehlen `camera_wide_hd`/`camera_tele_hd`, sucht die Karte die passende `…hocha
 
 ## Versionen
 
+- **1.8.0** – `camera_wide_hd_query` / `camera_tele_hd_query`: HD-Livebild nur auf Geräten, auf die eine CSS-Media-Query passt, z. B. `(pointer: fine)` für den PC.
 - **1.7.3** – „Zurück zu Schnell“ tauscht die Quelle im selben Player (kein zweiter Hintergrund-Player neben dem HD-Video, das scheiterte auf dem iPhone). Fehler zeigen jetzt den Media-Error-Code.
 - **1.7.2** – Fix: Bei jedem Wechsel HD↔Schnell wird die Stream-Adresse frisch angefordert. Die alte HLS-Sitzung von HA ist nach dem Freigeben ihres Players nicht wieder nutzbar (iPhone: „SD“ tat nichts).
 - **1.7.1** – „Zurück zu Schnell“ (iPhone: „SD“) im HD-Modus, ebenfalls an derselben Stelle; Startzeit-Unterschied zwischen HD- und Schnell-Datei wird ausgeglichen. iPhone: Info und Blättern oben, Knöpfe darunter.

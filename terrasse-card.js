@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.7.3';
+const TC_VERSION = '1.8.0';
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -83,6 +83,8 @@ class TerrasseCard extends HTMLElement {
       camera_tele: null,       // optional: Livebild Tele (Objektiv 1)
       camera_wide_hd: null,    // optional: Livebild Weitwinkel in hoher Auflösung
       camera_tele_hd: null,    // optional: Livebild Tele in hoher Auflösung
+      camera_wide_hd_query: null, // optional: HD nur, wenn diese CSS-Media-Query passt, z. B. "(pointer: fine)"
+      camera_tele_hd_query: null,
       reolink_entry: null,     // optional: wird sonst aus der Medienquelle ermittelt
       preset_select: null,
       presets: [],
@@ -302,6 +304,9 @@ class TerrasseCard extends HTMLElement {
     if (!base || !this._hass) return null;
     let ent = lens === 1 ? c.camera_tele_hd : c.camera_wide_hd;
     if (ent === false) return null;   // HD für dieses Objektiv bewusst aus
+    // HD nur auf passenden Geräten, z. B. "(pointer: fine)" = mit Maus (PC)
+    const q = lens === 1 ? c.camera_tele_hd_query : c.camera_wide_hd_query;
+    if (q) { try { if (!window.matchMedia(q).matches) return null; } catch (e) { return null; } }
     if (!ent && /standardauflosung/.test(base)) ent = base.replace('standardauflosung', 'hochauflosung');
     if (!ent || ent === base) return null;
     const st = this._hass.states[ent];
