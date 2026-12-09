@@ -33,9 +33,12 @@ camera_tele_hd: camera.terrasse_hochauflosung_objektiv_1    # optional, HD-Liveb
 camera_tele_hd_query: "(pointer: fine)"                     # optional: HD-Knopf nur auf Geräten mit Maus (PC)
 preset_select: select.terrasse_ptz_voreinstellung
 presets:
-  - { label: Grundstellung, option: Grundstellung, lens: 0 }
-  - { label: Garten, option: Garten }
-  - { label: Futterhaus, option: Zoom Futterhaus, lens: 1 }   # lens: schaltet das Livebild mit
+  - { label: Grundstellung, option: Grundstellung, lens: 0, zoom: 1000 }
+  - { label: Garten, option: Garten, zoom: 1000 }
+  - { label: Futterhaus, option: Zoom Futterhaus, lens: 1, zoom: 6000 }
+  # lens: schaltet das Livebild mit
+  # zoom: setzt nach dem Anfahren den Zoom (zoom_entity) auf diesen Wert –
+  #       die Kamera meldet nach einer Position sonst den alten Zoom weiter
 home_option: Grundstellung            # Haus-Taste im Steuerkreuz
 ptz_prefix: button.terrasse_ptz_      # + links / rechts / aufwarts / abwarts
 ptz_stop: button.terrasse_ptz_stopp

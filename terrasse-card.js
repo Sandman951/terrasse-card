@@ -8,7 +8,7 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.9.0';
+const TC_VERSION = '1.10.0';
 const TC_HLSJS = '1.7.4';   // wie im HA-Frontend; nur zusammen mit HA anheben
 
 const TC_TYPES = {
@@ -468,6 +468,24 @@ class TerrasseCard extends HTMLElement {
       if (this._play) this._stopPlay();
       this._setLens(p.lens);
     }
+    this._presetZoom(p);
+  }
+
+  // Position mit festem Zoom (presets[].zoom, z. B. 1000 = 1,0×): Die Kamera
+  // setzt den Zoom beim Anfahren zurück, meldet HA aber den alten Wert.
+  // Darum nach kurzer Pause den Zoom aktiv setzen – Kamera, HA und Regler
+  // stimmen dann wieder überein. Der Regler zeigt den Wert sofort.
+  _presetZoom(p) {
+    if (this._zoomTimer) { clearTimeout(this._zoomTimer); this._zoomTimer = null; }
+    const z = p ? Number(p.zoom) : NaN;
+    if (!this._config.zoom_entity || !isFinite(z) || p.zoom === null || p.zoom === '') return;
+    const zi = this.shadowRoot.querySelector('.zoom');
+    if (zi && !this._zoomDrag) { zi.value = z; this._renderZoomLabel(z); }
+    this._zoomTimer = setTimeout(() => {
+      this._zoomTimer = null;
+      if (this._zoomDrag || !this._hass) return;
+      this._call('number', 'set_value', { entity_id: this._config.zoom_entity, value: z });
+    }, 3000);
   }
 
   // ---------- Wiedergabe ----------
@@ -902,7 +920,11 @@ class TerrasseCard extends HTMLElement {
     });
 
     const zi = root.querySelector('.zoom');
-    zi.addEventListener('input', () => { this._zoomDrag = true; this._renderZoomLabel(Number(zi.value)); });
+    zi.addEventListener('input', () => {
+      this._zoomDrag = true;
+      if (this._zoomTimer) { clearTimeout(this._zoomTimer); this._zoomTimer = null; }   // Hand schlägt Position
+      this._renderZoomLabel(Number(zi.value));
+    });
     zi.addEventListener('change', () => {
       this._zoomDrag = false;
       this._call('number', 'set_value', { entity_id: this._config.zoom_entity, value: Number(zi.value) });
