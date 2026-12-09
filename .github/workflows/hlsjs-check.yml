@@ -1,0 +1,49 @@
+name: hls.js-Version prüfen
+
+# Einmal pro Woche (Montag 07:17 UTC) und auf Knopfdruck: Weicht die
+# hls.js-Version im neuesten HA-Release von TC_HLSJS in terrasse-card.js ab,
+# wird ein Ticket angelegt (GitHub schickt dazu eine Mail).
+on:
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versionen vergleichen
+        id: cmp
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/check_hlsjs.py
+
+      - name: Ticket anlegen, falls noch keins offen ist
+        if: steps.cmp.outputs.match == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARD: ${{ steps.cmp.outputs.card }}
+          HA: ${{ steps.cmp.outputs.ha }}
+          CORE: ${{ steps.cmp.outputs.core }}
+          FRONTEND: ${{ steps.cmp.outputs.frontend }}
+        run: |
+          title="hls.js: HA nutzt jetzt ${HA} (Karte: ${CARD})"
+          if gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"hls.js: HA nutzt jetzt ${HA}\" in:title" --json number --jq 'length' | grep -qv '^0$'; then
+            echo "Ticket existiert schon"; exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$(cat <<EOF
+          Home Assistant **${CORE}** (Frontend ${FRONTEND}) bringt hls.js **${HA}** mit.
+          Die Karte lädt noch hls.js **${CARD}** (\`TC_HLSJS\` in \`terrasse-card.js\`).
+
+          Kein Muss: ${CARD} läuft weiter. Anheben, wenn die neue Version einen
+          relevanten Fehler behebt – danach Wiedergabe unterwegs (5G) und HD-Wechsel testen.
+
+          Changelog: https://github.com/video-dev/hls.js/releases
+          EOF
+          )"
