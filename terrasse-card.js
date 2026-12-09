@@ -8,7 +8,8 @@
  * Konfiguration und Versionshinweise: siehe README.md
  */
 
-const TC_VERSION = '1.8.0';
+const TC_VERSION = '1.9.0';
+const TC_HLSJS = '1.7.4';   // wie im HA-Frontend; nur zusammen mit HA anheben
 
 const TC_TYPES = {
   Person:  { label: 'Person',   color: '#7db3ff', bg: '#1c2a44', rank: 1 },
@@ -668,6 +669,7 @@ class TerrasseCard extends HTMLElement {
   }
 
   _releaseOne(v) {
+    if (v._tcWatch) { clearTimeout(v._tcWatch); v._tcWatch = null; }
     if (v._hls) { try { v._hls.destroy(); } catch (e) { /* egal */ } v._hls = null; }
     try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) { /* egal */ }
   }
@@ -681,32 +683,88 @@ class TerrasseCard extends HTMLElement {
     ph.querySelectorAll('video').forEach((v) => this._releaseOne(v));
   }
 
+  // hls.js einmal laden; dieselbe Version wie im HA-Frontend (bewusst fest).
+  _loadHlsJs() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (!TerrasseCard._hlsLoading) {
+      TerrasseCard._hlsLoading = new Promise((ok, fail) => {
+        const s = document.createElement('script');
+        s.src = `https://cdn.jsdelivr.net/npm/hls.js@${TC_HLSJS}/dist/hls.light.min.js`;
+        s.onload = () => (window.Hls ? ok(window.Hls) : fail(new Error('hls.js fehlt')));
+        s.onerror = () => { TerrasseCard._hlsLoading = null; fail(new Error('hls.js nicht ladbar')); };
+        document.head.appendChild(s);
+      });
+    }
+    return TerrasseCard._hlsLoading;
+  }
+
+  // Fehler melden wie ein Player-Fehler: dieselben 'error'-Handler greifen.
+  _failVideo(video, msg) {
+    if (video._tcFailed) return;
+    video._tcFailed = msg;
+    if (video._tcWatch) { clearTimeout(video._tcWatch); video._tcWatch = null; }
+    video.dispatchEvent(new Event('error'));
+  }
+
+  // Wiedergabe wie im Medienbrowser von HA: hls.js überall, wo es läuft (auch
+  // iPhone/iPad ab iOS 17.1 über ManagedMediaSource), mit langen Fristen und
+  // neuen Versuchen. HA liefert ein Stück erst, wenn es von der SD-Karte
+  // geladen ist – über die Fernverbindung dauert das; der native iOS-Player gab
+  // dabei unterwegs still auf (schwarzes Bild). Nativ nur noch als Ausweichweg.
   async _attachVideo(video, url, mime) {
     if (video._hls) { try { video._hls.destroy(); } catch (e) { /* egal */ } video._hls = null; }
+    if (video._tcWatch) { clearTimeout(video._tcWatch); video._tcWatch = null; }
+    video._tcFailed = null;
     const isHls = /mpegurl/i.test(mime) || /\.m3u8(\?|$)/.test(url);
-    if (!isHls || video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = url;
-    } else {
-      try {
-        if (!window.Hls) {
-          await new Promise((ok, fail) => {
-            const s = document.createElement('script');
-            s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
-            s.onload = ok; s.onerror = fail;
-            document.head.appendChild(s);
-          });
-        }
-        if (window.Hls && window.Hls.isSupported()) {
-          video._hls = new window.Hls();
-          video._hls.loadSource(url);
-          video._hls.attachMedia(video);
-        } else {
-          video.src = url;
-        }
-      } catch (e) {
-        video.src = url;
-      }
+    let Hls = null;
+    if (isHls) {
+      try { Hls = await this._loadHlsJs(); } catch (e) { Hls = null; }
+      if (Hls && !Hls.isSupported()) Hls = null;
     }
+    if (!video.isConnected) return;
+    if (Hls) {
+      const hls = new Hls({
+        backBufferLength: 60,
+        fragLoadingTimeOut: 30000,
+        manifestLoadingTimeOut: 30000,
+        levelLoadingTimeOut: 30000,
+      });
+      video._hls = hls;
+      let netTries = 0;
+      let mediaTries = 0;
+      hls.on(Hls.Events.FRAG_LOADED, () => { netTries = 0; });
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (!data || !data.fatal || video._hls !== hls) return;
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && netTries < 3) {
+          netTries += 1;
+          const manifest = /manifest/i.test(data.details || '');
+          setTimeout(() => {
+            if (video._hls !== hls) return;
+            if (manifest) hls.loadSource(url); else hls.startLoad();
+          }, 1000 * netTries);
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaTries < 2) {
+          mediaTries += 1;
+          hls.recoverMediaError();
+        } else {
+          this._failVideo(video, `Wiedergabe fehlgeschlagen (${data.details || data.type})`);
+        }
+      });
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    } else {
+      video.src = url;
+    }
+    // Sicherheitsnetz: kommt gar kein Bild, nach 90 s Fehler statt schwarzem Player
+    // (HA wartet je Stück bis 25 s auf die SD-Karte, dazu neue Versuche).
+    video._tcWatch = setTimeout(() => {
+      video._tcWatch = null;
+      if (video.isConnected && video.readyState < 2) {
+        this._failVideo(video, 'Aufnahme lädt nicht (Zeitüberschreitung)');
+      }
+    }, 90000);
+    video.addEventListener('loadeddata', () => {
+      if (video._tcWatch) { clearTimeout(video._tcWatch); video._tcWatch = null; }
+    }, { once: true });
     const p = video.play();
     if (p && p.catch) p.catch(() => { /* Autoplay blockiert: Nutzer tippt auf Play */ });
   }
@@ -723,7 +781,7 @@ class TerrasseCard extends HTMLElement {
         return;
       }
       if (this._play && this._play.url && v.classList.contains('cur')) {
-        this._play = Object.assign({}, this._play, { error: 'Wiedergabe in diesem Browser nicht möglich', url: null });
+        this._play = Object.assign({}, this._play, { error: v._tcFailed || 'Wiedergabe in diesem Browser nicht möglich', url: null });
         this._renderPlayer();
       }
     });
